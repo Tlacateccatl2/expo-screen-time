@@ -11,6 +11,7 @@ import type {
   SelectionMetadata,
   ShieldInteraction,
   TemporaryUnlockGrant,
+  TemporaryUnlockOptions,
   TokenHandle,
   MonitorEvent,
   PermissionStepId,
@@ -138,10 +139,24 @@ declare class ExpoScreenTimeModule extends NativeModule<ExpoScreenTimeModuleEven
    * handle from another device or of another type is misuse the module
    * cannot detect); `EXCESSIVE_ACTIVITIES` when no DeviceActivity slot is
    * free for the meter.
+   *
+   * With `options.warning` (`{ secondsLeft, title, body, androidChannelId? }`),
+   * the library posts ONE local notification with your text when
+   * `secondsLeft` seconds **of use** remain on this grant (whole-block or
+   * targeted): iOS from the DeviceActivityMonitor extension, on a usage
+   * threshold of the same meter; Android from the engine, on the tick the
+   * grant's remaining use reaches `secondsLeft`, recorded so it fires once
+   * across engine restarts. None when the budget is not longer than
+   * `secondsLeft`, nor before 30 s of use. A new grant (whole-block, or the
+   * same target), `relock`, `blockSelection`, `unblockAll`, the budget being
+   * spent and midnight withdraw it, pending or shown. Without notification
+   * permission (the app's to request) nothing is shown and the unlock works
+   * the same. A malformed `warning` rejects `INVALID_CONFIG` and grants
+   * nothing.
    */
   temporaryUnlock(
     budgetSeconds: number,
-    options?: { target?: TokenHandle },
+    options?: TemporaryUnlockOptions,
   ): Promise<TemporaryUnlockGrant>;
   /**
    * Whether a whole-block earned-time budget is currently active (targeted

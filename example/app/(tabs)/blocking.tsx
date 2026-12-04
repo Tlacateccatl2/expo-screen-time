@@ -55,7 +55,11 @@ export default function BlockingScreen() {
     const budget = parseInt(unlockBudget, 10);
     if (!Number.isFinite(budget) || budget <= 0) return;
     try {
-      const grant = await ExpoScreenTime.temporaryUnlock(budget);
+      // The library posts this notice when 60 s of USE remain (shown only
+      // if the app has notification permission; the unlock works without).
+      const grant = await ExpoScreenTime.temporaryUnlock(budget, {
+        warning: { secondsLeft: 60, title: "One minute left", body: "Then the shield is back." },
+      });
       setRemainingUnlock(grant.budgetSeconds);
       Alert.alert(
         "Unlocked",
@@ -99,7 +103,10 @@ export default function BlockingScreen() {
         text: "Unlock",
         onPress: async () => {
           try {
-            const grant = await ExpoScreenTime.temporaryUnlock(3 * 60, { target });
+            const grant = await ExpoScreenTime.temporaryUnlock(3 * 60, {
+              target,
+              warning: { secondsLeft: 60, title: "One minute left", body: "Then this app is blocked again." },
+            });
             Alert.alert(
               "Unlocked",
               `${grant.budgetSeconds}s of use granted, metered in ${grant.meteringSeconds}s steps.`

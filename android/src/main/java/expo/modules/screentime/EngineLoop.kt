@@ -1047,6 +1047,12 @@ internal class EngineLoop(private val context: Context) {
    * while one of [metered] is resumed with the screen on, each snooze while
    * its own target is. Persisted when worth it (once a second per budget in
    * use, at once when one is spent); a spent budget recomposes the sources.
+   *
+   * A grant whose remaining use reached its warning's `secondsLeft` this
+   * tick ([UnlockWarning.isDue]) is marked posted, persisted, and only then
+   * posted — if the document still holds that grant (a relock or a renewal
+   * the module made meanwhile wins) — so the notice fires once, even
+   * across engine restarts. A spent budget withdraws its notice.
    */
   private fun meter(reason: String, interactive: Boolean = power.isInteractive) {
     val grantBefore = grant
@@ -1055,8 +1061,16 @@ internal class EngineLoop(private val context: Context) {
     val now = System.currentTimeMillis()
     val resumed = tracker.resumed
     fun sampleFor(packages: Set<String>) = UsageSample(now, resumed.firstOrNull { it in packages } ?: resumed.firstOrNull(), interactive)
-    val grantNow = grantBefore?.observing(sampleFor(metered), metered)
-    val observed = ShieldSnoozes.observing(snoozesBefore) { sampleFor(setOf(it.token)) }
+    var grantNow = grantBefore?.observing(sampleFor(metered), metered)
+    var observed = ShieldSnoozes.observing(snoozesBefore) { sampleFor(setOf(it.token)) }
+    // The notices due this tick: recorded with the meters, posted after.
+    val grantWarned = grantNow?.takeIf { it.isWarningDue }?.warningPosted()
+    if (grantWarned != null) grantNow = grantWarned
+    val snoozesWarned = observed.snoozes.filter { it.isWarningDue }.map { it.warningPosted() }
+    if (snoozesWarned.isNotEmpty()) {
+      val warnedById = snoozesWarned.associateBy { it.id }
+      observed = observed.copy(snoozes = observed.snoozes.map { warnedById[it.id] ?: it }, changed = true)
+    }
     grant = grantNow
     snoozes = observed.snoozes
     val grantDue = grantBefore != null && grantNow != null && (grantNow.isSpent || grantNow.isWorthPersistingOver(grantBefore))
@@ -1064,7 +1078,43 @@ internal class EngineLoop(private val context: Context) {
     for (spent in observed.spent) Log.i(TAG, "snooze spent target=${spent.token} consumed=${spent.consumedSeconds} s ($reason)")
     if (grantNow?.isSpent == true) Log.i(TAG, "unlock spent: budget=${grantNow.budgetSeconds} s consumed=${grantNow.consumedSeconds} s ($reason)")
     persistMeters(reason, observed)
+    postWarnings(grantWarned, snoozesWarned)
+    withdrawWarnings(
+      grantSpent = grantNow?.takeIf { it.isSpent && it.warning != null },
+      snoozesSpent = observed.spent,
+    )
     act("meter:$reason", now)
+  }
+
+  /**
+   * Post the notices [meter] recorded as posted, for the grants the
+   * document still holds as recorded (same id, posted): a grant the module
+   * relocked or renewed meanwhile posts nothing.
+   */
+  private fun postWarnings(grantWarned: UnlockGrant?, snoozesWarned: List<ShieldSnooze>) {
+    val stored = grant
+    val storedWarning = stored?.warning
+    if (grantWarned != null && stored != null && stored.id == grantWarned.id && storedWarning != null && storedWarning.posted) {
+      UnlockWarningNotifier.post(context, UnlockWarning.UNLOCK_TAG, storedWarning)
+    }
+    for (warned in snoozesWarned) {
+      val live = snoozes.firstOrNull { it.id == warned.id } ?: continue
+      val warning = live.warning ?: continue
+      if (warning.posted) UnlockWarningNotifier.post(context, live.warningTag, warning)
+    }
+  }
+
+  /**
+   * Withdraw the notices of grants that ended here (spent, expired): the
+   * whole-block one unless the document holds a renewal by now, a target's
+   * unless a grant on that target is in force again (same tag, its notice).
+   */
+  private fun withdrawWarnings(grantSpent: UnlockGrant?, snoozesSpent: List<ShieldSnooze>) {
+    if (grantSpent != null && grant?.warning == null) UnlockWarningNotifier.cancel(context, UnlockWarning.UNLOCK_TAG)
+    for (spent in snoozesSpent) {
+      if (spent.warning == null || snoozes.any { it.coversSameTargetAs(spent) }) continue
+      UnlockWarningNotifier.cancel(context, spent.warningTag)
+    }
   }
 
   /**
@@ -1105,6 +1155,7 @@ internal class EngineLoop(private val context: Context) {
       }
       readUnlockState(document)
     }
+    withdrawWarnings(grantSpent = staleGrant?.takeIf { it.warning != null }, snoozesSpent = staleSnoozes)
   }
 
   /**

@@ -556,6 +556,49 @@ export type TemporaryUnlockGrant = {
 };
 
 /**
+ * The `warning` option of `temporaryUnlock`: one local notification posted
+ * by the library when `secondsLeft` seconds **of use** remain on the grant
+ * — metered like the budget itself, so leaving the unlocked app delays it
+ * (a clock-timed notification scheduled by the app would fire early).
+ *
+ * - No warning when the budget (after the 30 s floor) is not longer than
+ *   `secondsLeft`, nor before 30 s of use (iOS usage thresholds are
+ *   unreliable under that; Android applies the same rule).
+ * - The text is yours, posted as is: the library adds nothing.
+ * - A new grant (whole block, or the same target), `relock`,
+ *   `blockSelection`, `unblockAll`, the budget being spent and midnight
+ *   cancel the grant's warning, pending or shown. One notification per
+ *   grant: a renewal replaces it, never duplicates it.
+ * - Notification permission is the app's to ask for (`expo-notifications`
+ *   or the like). Without it nothing is shown and nothing fails: the
+ *   unlock works the same.
+ */
+export type TemporaryUnlockWarning = {
+  /** Seconds of use left when the notice is posted, e.g. `60`. Whole seconds, at least 1. */
+  secondsLeft: number;
+  /** The notification title, posted unchanged. */
+  title: string;
+  /** The notification body, posted unchanged. */
+  body: string;
+  /**
+   * The notification channel to post on. Default (or when no channel of
+   * that id exists): the library's own `expo_st_unlock_warning` channel,
+   * created on first use, high importance, named by the overridable string
+   * resource `expo_st_unlock_warning_channel`.
+   * @platform android
+   */
+  androidChannelId?: string;
+};
+
+/** The options of `temporaryUnlock`. */
+export type TemporaryUnlockOptions = {
+  /** Lift this one app, category or web domain only (a targeted unlock). */
+  target?: TokenHandle;
+  /** Post a "time almost up" notification before the budget is spent. */
+  warning?: TemporaryUnlockWarning;
+};
+
+/**
  * One press of a shield button, returned by `drainShieldInteractions`.
  * Presses on the SAME target within 2 s collapse into one (a user tapping
  * both buttons of one shield is one blocked attempt); presses on different

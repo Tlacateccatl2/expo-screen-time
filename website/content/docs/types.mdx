@@ -242,6 +242,26 @@ type TemporaryUnlockGrant = {
 a time. `target` echoes the `{ target }` option of a
 [targeted unlock](./api/blocking.mdx#targeted-unlock).
 
+## `TemporaryUnlockWarning`
+
+The `warning` option of `temporaryUnlock`: one local notification posted by
+the library when `secondsLeft` seconds **of use** remain on the grant. See
+[Warning before the time is up](./api/blocking.mdx#unlock-warning).
+
+```typescript
+type TemporaryUnlockWarning = {
+  secondsLeft: number;        // whole seconds of use left, at least 1
+  title: string;              // posted unchanged
+  body: string;               // posted unchanged
+  androidChannelId?: string;  // Android only; default: the library's channel
+};
+
+type TemporaryUnlockOptions = {
+  target?: TokenHandle;
+  warning?: TemporaryUnlockWarning;
+};
+```
+
 ## `ShieldInteraction`
 
 One press of a shield button. Returned by
