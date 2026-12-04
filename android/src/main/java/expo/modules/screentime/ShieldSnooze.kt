@@ -47,6 +47,8 @@ internal data class ShieldSnooze(
   /** Unix milliseconds. */
   val grantedAt: Long,
   val meter: UsageAccumulator = UsageAccumulator.EMPTY,
+  /** The `warning` of `temporaryUnlock(…, { target, warning })`; a snooze pressed on the shield has none. */
+  val warning: UnlockWarning? = null,
 ) {
   val consumedSeconds: Int
     get() = meter.consumedSeconds
@@ -82,7 +84,19 @@ internal data class ShieldSnooze(
    * in use, and a restart re-reads a meter at most a second old.
    */
   fun isWorthPersistingOver(previous: ShieldSnooze): Boolean =
-    id != previous.id || consumedSeconds != previous.consumedSeconds || meter.inUse != previous.meter.inUse
+    id != previous.id || consumedSeconds != previous.consumedSeconds || meter.inUse != previous.meter.inUse ||
+      warning?.posted != previous.warning?.posted
+
+  /** The snooze's warning must be posted now ([UnlockWarning.isDue]). */
+  val isWarningDue: Boolean
+    get() = warning?.isDue(budgetSeconds, consumedSeconds) == true
+
+  /** The snooze with its warning recorded as posted. */
+  fun warningPosted(): ShieldSnooze = copy(warning = warning?.copy(posted = true))
+
+  /** The fixed notification tag of this target's warning. */
+  val warningTag: String
+    get() = UnlockWarning.snoozeTag(token)
 
   // Document shape, for the state store.
 
@@ -93,6 +107,7 @@ internal data class ShieldSnooze(
     .put(BUDGET_SECONDS, budgetSeconds)
     .put(GRANTED_AT, grantedAt)
     .put(METER, meter.toJson())
+    .also { json -> warning?.let { json.put(WARNING, it.toJson()) } }
 
   companion object {
     private const val ID = "id"
@@ -101,6 +116,7 @@ internal data class ShieldSnooze(
     private const val BUDGET_SECONDS = "budgetSeconds"
     private const val GRANTED_AT = "grantedAt"
     private const val METER = "meter"
+    private const val WARNING = "warning"
 
     /** Which kinds the engine can meter: an application's foreground time. */
     fun isMeterable(tokenKind: String): Boolean = tokenKind == TokenHandles.APPLICATION
@@ -110,9 +126,9 @@ internal data class ShieldSnooze(
      * granted at [nowMs]; null for a target that cannot be metered (the
      * seam answers `UNSUPPORTED`) or an empty id or token.
      */
-    fun grant(id: String, tokenKind: String, token: String, requestedSeconds: Int, nowMs: Long): ShieldSnooze? {
+    fun grant(id: String, tokenKind: String, token: String, requestedSeconds: Int, nowMs: Long, warning: UnlockWarning? = null): ShieldSnooze? {
       if (id.isEmpty() || token.isEmpty() || !isMeterable(tokenKind)) return null
-      return ShieldSnooze(id, tokenKind, token, UsageMeter.budget(requestedSeconds), nowMs)
+      return ShieldSnooze(id, tokenKind, token, UsageMeter.budget(requestedSeconds), nowMs, warning = warning?.copy(posted = false))
     }
 
     /**
@@ -128,7 +144,7 @@ internal data class ShieldSnooze(
       val token = (json.opt(TOKEN) as? String)?.takeIf { it.isNotEmpty() } ?: return null
       val budget = JsonNumbers.int(json.opt(BUDGET_SECONDS))?.takeIf { it > 0 } ?: return null
       val grantedAt = JsonNumbers.long(json.opt(GRANTED_AT)) ?: return null
-      return ShieldSnooze(id, tokenKind, token, budget, grantedAt, UsageAccumulator.fromJson(json.optJSONObject(METER)))
+      return ShieldSnooze(id, tokenKind, token, budget, grantedAt, UsageAccumulator.fromJson(json.optJSONObject(METER)), UnlockWarning.fromJson(json.optJSONObject(WARNING)))
     }
   }
 }

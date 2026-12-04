@@ -46,14 +46,19 @@ internal class UnlockController(
    * re-projects every store). The snoozes run on. Targeted: a
    * [ShieldSnooze] granted from the app, replacing a snooze over the same
    * target; the whole-block grant is untouched.
+   *
+   * `warning` travels with the grant ([UnlockWarning]; a malformed one is
+   * `INVALID_CONFIG`, judged first); the engine posts it. The notice of the
+   * grant this one replaces, pending or shown, is withdrawn here.
    */
   fun temporaryUnlock(budgetSeconds: Any?, options: Map<String, Any?>?): Map<String, Any?> {
     val now = System.currentTimeMillis()
     val zone = TimeZone.getDefault()
     var recorded = false
+    var staleTag: String? = null
     val response = store.update { document ->
       val all = BlockController.activeSources(store, selections, honouringSuspension = false)
-      when (val verdict = TemporaryUnlockRequest.judge(budgetSeconds, options?.get("target"), BlockComposition.union(all).isNotEmpty(), BlockComposition.containsAllowlist(all))) {
+      when (val verdict = TemporaryUnlockRequest.judge(budgetSeconds, options?.get("target"), BlockComposition.union(all).isNotEmpty(), BlockComposition.containsAllowlist(all), options?.get("warning"))) {
         is TemporaryUnlockRequest.Verdict.Refused -> throw ScreenTimeException(verdict.refusal.code, verdict.refusal.message)
         is TemporaryUnlockRequest.Verdict.WholeBlock -> {
           // The suspension is keyed on the interval markers, so the
@@ -67,9 +72,10 @@ internal class UnlockController(
           val monitoring = if (settled.durable) settled.state.copy(revision = stored.revision + 1).also { MonitoringDocument.write(document, it) } else stored
           recorded = settled.recorded.isNotEmpty()
           val suspended = SuspendedSources.capturing(store.manualBlock, monitoring)
-          val grant = UnlockGrant.grant(verdict.budgetSeconds, now, suspended = suspended)
+          val grant = UnlockGrant.grant(verdict.budgetSeconds, now, suspended = suspended, warning = verdict.warning)
           UnlockGrant.write(document, grant)
           ShieldLifts.write(document, ShieldLifts.NONE)
+          staleTag = UnlockWarning.UNLOCK_TAG
           grant.toResponse()
         }
         is TemporaryUnlockRequest.Verdict.Targeted -> {
@@ -91,9 +97,10 @@ internal class UnlockController(
             )
             BlockComposition.TargetVerdict.LIFTABLE -> {}
           }
-          val snooze = ShieldSnooze.grant(UUID.randomUUID().toString(), resolvedType, token, verdict.budgetSeconds, now)
+          val snooze = ShieldSnooze.grant(UUID.randomUUID().toString(), resolvedType, token, verdict.budgetSeconds, now, verdict.warning)
             ?: throw ScreenTimeException(TemporaryUnlockRequest.UNSUPPORTED, "A $resolvedType cannot be metered on Android; target an application")
           ShieldSnoozes.write(document, ShieldSnoozes.granting(snooze, ShieldSnoozes.current(ShieldSnoozes.read(document), now, zone)).snoozes)
+          staleTag = snooze.warningTag
           mapOf(
             "budgetSeconds" to snooze.budgetSeconds,
             "grantedAt" to snooze.grantedAt.toDouble(),
@@ -103,6 +110,8 @@ internal class UnlockController(
         }
       }
     }
+    // Before the SYNC: the engine posts this grant's notice under the same tag.
+    staleTag?.let { UnlockWarningNotifier.cancel(context, it) }
     EngineController.sync(context, if (response["target"] == null) "unlock" else "unlock:target")
     if (recorded) onEventsRecorded()
     return response
@@ -133,6 +142,7 @@ internal class UnlockController(
    */
   fun relock() {
     store.update { document -> clearUnlockState(document) }
+    UnlockWarningNotifier.cancelAll(context)
     EngineController.sync(context, "relock")
   }
 
@@ -153,7 +163,10 @@ internal class UnlockController(
       UnlockGrant.write(document, null)
       true
     }
-    if (expired) EngineController.sync(context, "unlock:expired")
+    if (expired) {
+      UnlockWarningNotifier.cancel(context, UnlockWarning.UNLOCK_TAG)
+      EngineController.sync(context, "unlock:expired")
+    }
   }
 
   companion object {

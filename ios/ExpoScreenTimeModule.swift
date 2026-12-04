@@ -151,6 +151,7 @@ public class ExpoScreenTimeModule: Module {
                 self.screenTimeManager.applyActiveSources()
             }
             self.stopSnoozeMeters()
+            UnlockWarningNotifications.removeAll()
             // Force iOS to invoke ShieldConfigurationExtension for custom shield UI
             screenTimeManager.refreshShields()
         }
@@ -172,6 +173,7 @@ public class ExpoScreenTimeModule: Module {
                 self.sharedDefaults.clearShieldOwners()
             }
             self.stopSnoozeMeters()
+            UnlockWarningNotifications.removeAll()
         }
 
         Function("isBlocked") { () -> Bool in
@@ -194,6 +196,20 @@ public class ExpoScreenTimeModule: Module {
             // budget couldn't be metered.
             let budget = UsageMeter.budget(for: budgetSeconds)
 
+            // `{ warning }`: the notice the monitor extension posts once
+            // `secondsLeft` seconds of use remain (`UnlockWarning`). Judged
+            // before anything changes: a malformed one grants nothing.
+            let warning: UnlockWarning?
+            switch UnlockWarning.parse(options?["warning"]) {
+            case .absent:
+                warning = nil
+            case .warning(let parsed):
+                warning = parsed
+            case .invalid:
+                promise.reject(.invalidConfig, "warning must be { secondsLeft, title, body }: secondsLeft a number of at least 1, title and body strings")
+                return
+            }
+
             // `{ target }` lifts ONE app, category or web domain for a budget
             // of ITS use — the shield snooze, granted from the app. Everything
             // below is the whole-block unlock.
@@ -205,7 +221,7 @@ public class ExpoScreenTimeModule: Module {
                     promise.reject(.invalidConfig, "target must be a TokenHandle ({ handle, type }) of this device: pass one returned by getTokens or a shield interaction, unchanged")
                     return
                 }
-                self.grantTargetedUnlock(budget: budget, target: token, handle: ["handle": encoded, "type": type], promise: promise)
+                self.grantTargetedUnlock(budget: budget, target: token, handle: ["handle": encoded, "type": type], warning: warning, promise: promise)
                 return
             }
 
@@ -244,7 +260,7 @@ public class ExpoScreenTimeModule: Module {
                 }
 
                 do {
-                    try self.armUnlockMonitoring(budget: budget, tokens: tokens)
+                    try self.armUnlockMonitoring(budget: budget, tokens: tokens, warningAt: warning?.threshold(budget: budget))
                 } catch {
                     promise.reject(.monitoringError, "Could not arm usage metering: \(error.localizedDescription)")
                     return
@@ -264,13 +280,17 @@ public class ExpoScreenTimeModule: Module {
                     self.sharedDefaults.setUnlockState(
                         budgetSeconds: budget,
                         grantedAt: grantedAt,
-                        suspended: SuspendedSources.capturing(records)
+                        suspended: SuspendedSources.capturing(records),
+                        warning: warning
                     )
                     self.screenTimeManager.applyActiveSources()
                     return true
                 }
                 if committed {
                     metered = tokens
+                    // The previous grant's notice, pending or shown, is
+                    // stale: this grant posts its own (same identifier).
+                    UnlockWarningNotifications.remove([UnlockWarning.unlockIdentifier])
                     promise.resolve([
                         "budgetSeconds": budget,
                         "grantedAt": grantedAt.timeIntervalSince1970 * 1000,
@@ -1327,15 +1347,17 @@ public class ExpoScreenTimeModule: Module {
     /// Register the usage-threshold ladder for `budget` seconds over every
     /// token the active sources shield (`UsageMeter`, the ladder the shield
     /// snoozes use too). Each step lets the monitor extension persist how
-    /// much of the budget is spent; the final step (== budget) re-blocks.
+    /// much of the budget is spent; the final step (== budget) re-blocks;
+    /// `warningAt` adds the step the grant's warning is posted on when it
+    /// is off the grid.
     @available(iOS 15.0, *)
-    private func armUnlockMonitoring(budget: Int, tokens: Set<ShieldToken>) throws {
+    private func armUnlockMonitoring(budget: Int, tokens: Set<ShieldToken>, warningAt: Int?) throws {
         let center = DeviceActivityCenter()
         // Replace any previous unlock metering (a fresh grant restarts the count).
         center.stopMonitoring([DeviceActivityName(Self.unlockActivityName)])
 
         var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
-        for seconds in UsageMeter.thresholds(budget: budget) {
+        for seconds in UsageMeter.thresholds(budget: budget, warningAt: warningAt) {
             events[DeviceActivityEvent.Name("\(Self.unlockStepPrefix)\(seconds)")] = DeviceActivityEvent(
                 applications: tokens.applicationTokens,
                 categories: tokens.categoryTokens,
@@ -1398,6 +1420,7 @@ public class ExpoScreenTimeModule: Module {
             screenTimeManager.applyActiveSources()
         }
         stopSnoozeMeters()
+        UnlockWarningNotifications.removeAll()
     }
 
     // MARK: - Shield snooze helpers
@@ -1440,7 +1463,7 @@ public class ExpoScreenTimeModule: Module {
     /// and the arm; the extensions do not take it, hence the stale-meter
     /// rule and the final re-check below.
     @available(iOS 15.0, *)
-    private func grantTargetedUnlock(budget: Int, target: ShieldToken, handle: [String: String], promise: Promise) {
+    private func grantTargetedUnlock(budget: Int, target: ShieldToken, handle: [String: String], warning: UnlockWarning?, promise: Promise) {
         guard let encoded = target.encoded else {
             promise.reject(.invalidConfig, "target could not be encoded")
             return
@@ -1451,7 +1474,8 @@ public class ExpoScreenTimeModule: Module {
             tokenKind: encoded.kind,
             token: encoded.token,
             budgetSeconds: budget,
-            grantedAt: Date().timeIntervalSince1970 * 1000
+            grantedAt: Date().timeIntervalSince1970 * 1000,
+            warning: warning
         )
 
         // The snooze meters the system runs, read BEFORE the critical
@@ -1482,6 +1506,9 @@ public class ExpoScreenTimeModule: Module {
         case .liftable:
             break
         }
+        // The notice of a grant this one replaced (same target, same
+        // identifier) is stale, pending or shown.
+        UnlockWarningNotifications.remove([snooze.warningIdentifier])
 
         // 2. Release the slots of meters without a snooze (the one this
         // grant replaced, spent ones the monitor extension cannot stop…):
@@ -1555,19 +1582,25 @@ public class ExpoScreenTimeModule: Module {
         guard !sharedDefaults.getSnoozes().isEmpty || registered.contains(where: ShieldSnooze.isActivityName) else {
             return
         }
-        let live: Set<String> = BlockStateLock.shared.withLock {
+        let (live, staleWarnings): (Set<String>, Set<String>) = BlockStateLock.shared.withLock {
             let now = Date()
+            let stored = sharedDefaults.getSnoozes()
             let current = sharedDefaults.currentSnoozes()
             let kept = current.filter {
                 registered.contains($0.activityName) || now.timeIntervalSince1970 - $0.grantedAt / 1000 < 10
             }
-            if kept != sharedDefaults.getSnoozes() {
+            if kept != stored {
                 sharedDefaults.setSnoozes(kept)
                 screenTimeManager.applyActiveSources()
             }
-            return Set(kept.map(\.activityName))
+            // The notices of dropped grants, unless a grant on the same
+            // target (same identifier) is still in force.
+            let keptIds = Set(kept.map(\.id))
+            let dropped = Set(stored.filter { $0.warning != nil && !keptIds.contains($0.id) }.map(\.warningIdentifier))
+            return (Set(kept.map(\.activityName)), dropped.subtracting(kept.map(\.warningIdentifier)))
         }
         stopSnoozeMeters(keeping: live)
+        UnlockWarningNotifications.remove(Array(staleWarnings))
     }
 
     /// The backstop behind `getRemainingUnlockSeconds`: relock only if the
@@ -1584,6 +1617,7 @@ public class ExpoScreenTimeModule: Module {
         }
         if expired {
             stopUnlockMeter()
+            UnlockWarningNotifications.remove([UnlockWarning.unlockIdentifier])
         }
     }
 

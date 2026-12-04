@@ -249,7 +249,8 @@ class ShieldActivity : Activity() {
     val store = StateStore(this)
     // Resolved before the critical section (a first draw writes the document).
     val selections = SelectionStore(store)
-    return store.update { document ->
+    var staleTag: String? = null
+    val recorded = store.update { document ->
       val now = System.currentTimeMillis()
       // The handle `getTokens` derives for this app, made resolvable even
       // for an app no selection holds (shielded by an allowlist), so the
@@ -267,12 +268,18 @@ class ShieldActivity : Activity() {
         is ShieldAction.Snooze -> {
           val snooze = ShieldSnooze.grant(UUID.randomUUID().toString(), TokenHandles.APPLICATION, target, action.seconds, now) ?: return@update ShieldAction.Close
           val current = ShieldSnoozes.current(ShieldSnoozes.read(document), now, TimeZone.getDefault())
-          ShieldSnoozes.write(document, ShieldSnoozes.granting(snooze, current).snoozes)
+          val granted = ShieldSnoozes.granting(snooze, current)
+          ShieldSnoozes.write(document, granted.snoozes)
+          // A targeted grant this press replaced had a warning: its notice,
+          // pending or shown, is stale (a pressed snooze has none).
+          if (granted.replaced.any { it.warning != null }) staleTag = snooze.warningTag
           action
         }
         else -> action
       }
     }
+    staleTag?.let { UnlockWarningNotifier.cancel(this, it) }
+    return recorded
   }
 
   /**

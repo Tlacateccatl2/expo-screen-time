@@ -224,6 +224,64 @@ const grant = await ExpoScreenTime.temporaryUnlock(3 * 60, { target: press.targe
 - `relock()`, `blockSelection()` and `unblockAll()` end every targeted grant
   (and every snooze); `stopMonitoring` and a schedule ending do not.
 
+#### Warning before the time is up [#unlock-warning]
+
+`temporaryUnlock(budgetSeconds, { warning })` — with or without `target` —
+has the library post **one** local notification, with your text, when
+`warning.secondsLeft` seconds **of use** remain on that grant. It is metered
+like the budget: a user who leaves the unlocked app for two minutes gets the
+notice two minutes later. A notification your app schedules on the clock
+would fire early, which is why the library posts it.
+
+```typescript
+await ExpoScreenTime.temporaryUnlock(5 * 60, {
+  warning: {
+    secondsLeft: 60,
+    title: 'One minute left',
+    body: 'Then the shield is back.',
+    androidChannelId: 'reminders', // optional, Android only
+  },
+});
+```
+
+```typescript
+type TemporaryUnlockWarning = {
+  secondsLeft: number;        // whole seconds of use left, at least 1
+  title: string;              // posted unchanged
+  body: string;               // posted unchanged
+  androidChannelId?: string;  // Android only
+};
+```
+
+- **When.** At `budget − secondsLeft` seconds of use, but never before 30
+  seconds of use (the metering floor). No warning when the budget (after the
+  30-second floor) is not longer than `secondsLeft`. On iOS the
+  DeviceActivityMonitor extension posts it on a usage threshold registered
+  with the grant's meter; on Android the engine posts it on the first tick
+  where the remaining use is `secondsLeft` or less, and records that it did,
+  so it fires once even across engine restarts.
+- **Withdrawn** — pending or already shown — by a new grant (whole-block, or
+  on the same target), `relock()`, `blockSelection()`, `unblockAll()`, the
+  budget being spent, and midnight. Each grant has a fixed notification
+  identifier (one for the whole-block unlock, one per target), so a renewal
+  replaces the notice, never stacks a second one.
+- **Text.** Posted as given; the library adds nothing (no app name). Localise
+  it before the call.
+- **Permission.** Notification permission is your app's to request (for
+  example with `expo-notifications`). Without it nothing is shown, nothing
+  rejects, and the unlock behaves exactly as without `warning`. A malformed
+  `warning` (no `title` or `body` string, `secondsLeft` not a number of at
+  least 1) rejects `INVALID_CONFIG` and grants nothing.
+- **Android channel.** Posted on `androidChannelId` when a channel of that id
+  exists, else on the library's `expo_st_unlock_warning` channel (created on
+  first use, high importance; its name in Settings is the string resource
+  `expo_st_unlock_warning_channel`, which you can override in your app's
+  `res/values`). Tapping the notice opens your app. Nothing to add to the
+  manifest: `POST_NOTIFICATIONS` is already declared.
+- **iOS.** Nothing to configure: the extension links `UserNotifications` on
+  its own, and local notifications need no entitlement. After upgrading, run
+  `npx expo prebuild --clean` so the extensions get the new sources.
+
 ### `getRemainingUnlockSeconds(): number` [#getremainingunlockseconds]
 
 Seconds left on the active whole-block budget, or `0`. Consumption is reported

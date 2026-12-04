@@ -37,6 +37,7 @@ internal class BlockController(private val context: Context, private val store: 
       gaps.syncDesired(document, intentBefore)
       validated
     }
+    UnlockWarningNotifier.cancelAll(context)
     EngineController.sync(context, "block:${block.mode.name}")
   }
 
@@ -58,6 +59,7 @@ internal class BlockController(private val context: Context, private val store: 
       MonitoringDocument.write(document, MonitoringDocument.read(document).lift())
       gaps.syncDesired(document, intentBefore)
     }
+    UnlockWarningNotifier.cancelAll(context)
     EngineController.sync(context, "released")
   }
 

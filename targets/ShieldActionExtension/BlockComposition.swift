@@ -820,12 +820,19 @@ enum UsageMeter {
     }
 
     /// The thresholds (seconds of use) to register for `budget`: every
-    /// multiple of the step below it, then the budget itself.
-    static func thresholds(budget: Int) -> [Int] {
+    /// multiple of the step below it, then the budget itself — plus
+    /// `warningAt` (`UnlockWarning.threshold`) when it falls off that grid,
+    /// so the step that reports it exists. An extra step is an ordinary
+    /// consumption report: consumption only ever grows, whatever the grid.
+    static func thresholds(budget: Int, warningAt: Int? = nil) -> [Int] {
         let budget = self.budget(for: budget)
         let step = self.step(forBudget: budget)
         var thresholds = Array(stride(from: step, to: budget, by: step))
         thresholds.append(budget)
+        if let warningAt = warningAt, warningAt > 0, warningAt < budget, !thresholds.contains(warningAt) {
+            thresholds.append(warningAt)
+            thresholds.sort()
+        }
         return thresholds
     }
 
@@ -862,6 +869,109 @@ enum UsageMeter {
         let double = number.doubleValue
         guard double.isFinite, abs(double) < Double(Int.max) else { return nil }
         return Int(double)
+    }
+}
+
+// MARK: - Unlock warning
+
+/// The `warning` option of `temporaryUnlock`: ONE local notification, with
+/// the caller's text, once `secondsLeft` seconds of use remain on the grant
+/// (the whole-block unlock, or a targeted one — a `ShieldSnooze`).
+///
+/// iOS posts it from the monitor extension, on the meter's step that first
+/// brings consumption to `threshold(budget:secondsLeft:)` or past it — a
+/// step registered for the purpose when it is off the metering grid
+/// (`UsageMeter.thresholds(budget:warningAt:)`). Consumption only grows, so
+/// that crossing happens once per grant. The text is stored with the grant
+/// in the App Group (`expo_st_unlock_warning`, or the snooze record), so
+/// ending the grant forgets it. Every grant has a fixed notification
+/// identifier, so a renewal replaces the notice and an end withdraws it.
+///
+/// The twin of `UnlockWarning` in the Android module (same threshold rule).
+/// Pure Foundation, unit-tested in `scripts/swift-tests`.
+struct UnlockWarning: Equatable {
+    /// The notification identifier of the whole-block unlock's warning.
+    static let unlockIdentifier = "expo_st_unlock_warning"
+    /// Prefix of a targeted grant's warning identifier (one per target).
+    static let snoozeIdentifierPrefix = "expo_st_snooze_warning_"
+
+    /// Seconds of use left when the notice is posted; at least 1.
+    var secondsLeft: Int
+    var title: String
+    var body: String
+
+    init(secondsLeft: Int, title: String, body: String) {
+        self.secondsLeft = secondsLeft
+        self.title = title
+        self.body = body
+    }
+
+    /// What the `warning` option holds, as it arrived from JS.
+    enum Parsed: Equatable {
+        /// No option (absent or null): no warning.
+        case absent
+        case warning(UnlockWarning)
+        /// Not a `{ secondsLeft, title, body }` object: `INVALID_CONFIG`.
+        case invalid
+    }
+
+    /// Parse the JS `warning` option. `secondsLeft` is any finite number of
+    /// at least 1 (fractions dropped); `title` and `body` must be strings;
+    /// other keys (`androidChannelId`) are ignored here.
+    static func parse(_ value: Any?) -> Parsed {
+        guard let value = value, !(value is NSNull) else { return .absent }
+        guard let dictionary = value as? [String: Any],
+              let title = dictionary["title"] as? String,
+              let body = dictionary["body"] as? String,
+              let secondsLeft = UsageMeter.seconds(dictionary["secondsLeft"]), secondsLeft >= 1 else {
+            return .invalid
+        }
+        return .warning(UnlockWarning(secondsLeft: secondsLeft, title: title, body: body))
+    }
+
+    /// The seconds of use at which the warning is due for `budget` (after
+    /// the floor), or `nil` for none: none when the budget is not longer
+    /// than `secondsLeft`; never before the metering floor (iOS usage
+    /// thresholds are unreliable under it), and none if that leaves no room
+    /// before the budget's end.
+    static func threshold(budget: Int, secondsLeft: Int) -> Int? {
+        let budget = UsageMeter.budget(for: budget)
+        guard secondsLeft > 0, budget > secondsLeft else { return nil }
+        let at = max(UsageMeter.stepSeconds, budget - secondsLeft)
+        return at < budget ? at : nil
+    }
+
+    func threshold(budget: Int) -> Int? {
+        return Self.threshold(budget: budget, secondsLeft: secondsLeft)
+    }
+
+    /// Whether a step that moved consumption from `before` to `after` is
+    /// the one that posts the warning: it crosses the threshold and leaves
+    /// budget (a step that spends the budget re-shields instead).
+    func isDue(budget: Int, consumedBefore before: Int, consumedAfter after: Int) -> Bool {
+        guard let at = threshold(budget: budget) else { return false }
+        return before < at && after >= at && after < UsageMeter.budget(for: budget)
+    }
+
+    /// The fixed identifier of a targeted grant's warning: one per target,
+    /// so a new grant on the same target replaces it.
+    static func snoozeIdentifier(tokenKind: String, token: String) -> String {
+        return snoozeIdentifierPrefix + tokenKind + "_" + token
+    }
+
+    // Property-list shape, for the App Group.
+
+    init?(dictionary: [String: Any]) {
+        guard let title = dictionary["title"] as? String,
+              let body = dictionary["body"] as? String,
+              let secondsLeft = UsageMeter.seconds(dictionary["secondsLeft"]), secondsLeft >= 1 else {
+            return nil
+        }
+        self.init(secondsLeft: secondsLeft, title: title, body: body)
+    }
+
+    var dictionary: [String: Any] {
+        return ["secondsLeft": secondsLeft, "title": title, "body": body]
     }
 }
 
@@ -908,6 +1018,9 @@ struct ShieldSnooze: Equatable {
     /// Unix milliseconds.
     var grantedAt: Double
     var consumedSeconds: Int = 0
+    /// The `warning` of `temporaryUnlock(…, { target, warning })`; a
+    /// snooze pressed on the shield has none.
+    var warning: UnlockWarning? = nil
 
     var activityName: String {
         return Self.activityPrefix + id
@@ -920,6 +1033,11 @@ struct ShieldSnooze: Equatable {
     /// The same target as `other` (whatever the ids and budgets).
     func covers(sameTargetAs other: ShieldSnooze) -> Bool {
         return tokenKind == other.tokenKind && token == other.token
+    }
+
+    /// The notification identifier of this target's warning.
+    var warningIdentifier: String {
+        return UnlockWarning.snoozeIdentifier(tokenKind: tokenKind, token: token)
     }
 
     /// Whether `name` is a snooze meter's DeviceActivity name.
@@ -943,13 +1061,14 @@ struct ShieldSnooze: Equatable {
 
     // Property-list shape, for the App Group.
 
-    init(id: String, tokenKind: String, token: String, budgetSeconds: Int, grantedAt: Double, consumedSeconds: Int = 0) {
+    init(id: String, tokenKind: String, token: String, budgetSeconds: Int, grantedAt: Double, consumedSeconds: Int = 0, warning: UnlockWarning? = nil) {
         self.id = id
         self.tokenKind = tokenKind
         self.token = token
         self.budgetSeconds = budgetSeconds
         self.grantedAt = grantedAt
         self.consumedSeconds = consumedSeconds
+        self.warning = warning
     }
 
     init?(dictionary: [String: Any]) {
@@ -966,10 +1085,12 @@ struct ShieldSnooze: Equatable {
         self.budgetSeconds = budgetSeconds
         self.grantedAt = grantedAt
         self.consumedSeconds = max(0, UsageMeter.seconds(dictionary["consumedSeconds"]) ?? 0)
+        // A warning this build cannot read is no warning: the snooze runs on.
+        self.warning = (dictionary["warning"] as? [String: Any]).flatMap(UnlockWarning.init(dictionary:))
     }
 
     var dictionary: [String: Any] {
-        return [
+        var dictionary: [String: Any] = [
             "id": id,
             "tokenKind": tokenKind,
             "token": token,
@@ -977,6 +1098,10 @@ struct ShieldSnooze: Equatable {
             "grantedAt": grantedAt,
             "consumedSeconds": consumedSeconds,
         ]
+        if let warning = warning {
+            dictionary["warning"] = warning.dictionary
+        }
+        return dictionary
     }
 
     private static func double(_ value: Any?) -> Double? {
