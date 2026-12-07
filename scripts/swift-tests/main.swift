@@ -1069,6 +1069,77 @@ check(dayEnd.ended && dayEnd.snoozes == [tiktok], "the meter's interval end forg
 let alreadyGone = ShieldSnoozes.ending(activityName: insta.activityName, in: [tiktok])
 check(!alreadyGone.ended && alreadyGone.snoozes == [tiktok], "the end of a meter the app already stopped (snooze taken first) does nothing")
 
+section("UnlockWarning — the threshold rule (shared with the Kotlin UnlockWarningTest)")
+check(UnlockWarning.threshold(budget: 300, secondsLeft: 60) == 240 && UnlockWarning.threshold(budget: 600, secondsLeft: 60) == 540,
+      "a 5-minute unlock warns after 4 minutes of use, a 10-minute one after 9")
+check(UsageMeter.thresholds(budget: 300).contains(240) && UsageMeter.thresholds(budget: 600).contains(540),
+      "…both on the 30 s metering grid")
+check(UnlockWarning.threshold(budget: 60, secondsLeft: 60) == nil && UnlockWarning.threshold(budget: 45, secondsLeft: 60) == nil
+      && UnlockWarning.threshold(budget: 5, secondsLeft: 30) == nil && UnlockWarning.threshold(budget: 300, secondsLeft: 0) == nil,
+      "no warning when the budget (after the floor) is not longer than secondsLeft")
+check(UnlockWarning.threshold(budget: 60, secondsLeft: 45) == 30 && UnlockWarning.threshold(budget: 30, secondsLeft: 10) == nil
+      && UnlockWarning.threshold(budget: 61, secondsLeft: 30) == 31,
+      "never before the 30 s floor, and none if that leaves no room before the end")
+
+section("UsageMeter.thresholds(warningAt:) — the warning's step joins the ladder")
+check(UsageMeter.thresholds(budget: 300, warningAt: 240) == UsageMeter.thresholds(budget: 300), "on the grid: the ladder is unchanged")
+check(UsageMeter.thresholds(budget: 100, warningAt: 40) == [30, 40, 60, 90, 100], "off the grid: one extra step, in order")
+let warnedLadder = UsageMeter.thresholds(budget: 7_200, warningAt: 7_140)
+check(warnedLadder.contains(7_140) && warnedLadder.count == UsageMeter.thresholds(budget: 7_200).count + 1
+      && warnedLadder == warnedLadder.sorted() && warnedLadder.last == 7_200,
+      "a 2 h budget (120 s steps) gets its 7140 s step: \(warnedLadder.count) events")
+check(UsageMeter.thresholds(budget: 300, warningAt: nil) == UsageMeter.thresholds(budget: 300)
+      && UsageMeter.thresholds(budget: 300, warningAt: 300) == UsageMeter.thresholds(budget: 300)
+      && UsageMeter.thresholds(budget: 300, warningAt: 0) == UsageMeter.thresholds(budget: 300),
+      "no warning, or one at or past the budget, adds nothing")
+
+section("UnlockWarning.isDue — the step that crosses the threshold, once")
+let oneMinute = UnlockWarning(secondsLeft: 60, title: "One minute left", body: "Then the shield is back.")
+check(!oneMinute.isDue(budget: 300, consumedBefore: 180, consumedAfter: 210), "below the threshold: nothing")
+check(oneMinute.isDue(budget: 300, consumedBefore: 210, consumedAfter: 240), "the 240 s step of a 5-minute unlock posts it")
+check(oneMinute.isDue(budget: 300, consumedBefore: 210, consumedAfter: 270), "a step past it (the 240 s one arrives late) posts it")
+check(!oneMinute.isDue(budget: 300, consumedBefore: 270, consumedAfter: 270) && !oneMinute.isDue(budget: 300, consumedBefore: 240, consumedAfter: 270),
+      "steps after the crossing (or out of order) do not post again")
+check(!oneMinute.isDue(budget: 300, consumedBefore: 210, consumedAfter: 300), "a step that spends the budget re-shields instead")
+check(!oneMinute.isDue(budget: 60, consumedBefore: 0, consumedAfter: 30), "no threshold, no warning")
+
+section("UnlockWarning — the JS option and persistence")
+check(UnlockWarning.parse(nil) == .absent && UnlockWarning.parse(NSNull()) == .absent, "absent or null: no warning")
+check(UnlockWarning.parse(["secondsLeft": 60.0, "title": "One minute left", "body": "Then the shield is back.", "androidChannelId": "x"] as [String: Any]) == .warning(oneMinute),
+      "a valid option (numbers as Double; the Android channel ignored)")
+check(UnlockWarning.parse(["secondsLeft": NSNumber(value: 90.7), "title": "", "body": ""] as [String: Any]) == .warning(UnlockWarning(secondsLeft: 90, title: "", body: "")),
+      "fractions dropped; empty strings are the caller's choice")
+check([
+    "60" as Any,
+    ["secondsLeft": 60, "body": "b"] as [String: Any],
+    ["secondsLeft": 60, "title": "t"] as [String: Any],
+    ["secondsLeft": 60, "title": 1, "body": "b"] as [String: Any],
+    ["title": "t", "body": "b"] as [String: Any],
+    ["secondsLeft": 0.5, "title": "t", "body": "b"] as [String: Any],
+    ["secondsLeft": -60, "title": "t", "body": "b"] as [String: Any],
+    ["secondsLeft": Double.nan, "title": "t", "body": "b"] as [String: Any],
+    ["secondsLeft": "60", "title": "t", "body": "b"] as [String: Any],
+].allSatisfy { UnlockWarning.parse($0) == .invalid }, "anything else is INVALID_CONFIG")
+check(UnlockWarning(dictionary: oneMinute.dictionary) == oneMinute && UnlockWarning(dictionary: ["title": "t"] as [String: Any]) == nil,
+      "dictionary round trip; a malformed record is none")
+let warnedSnooze = ShieldSnooze(id: "ID-W", tokenKind: "application", token: "QUJD", budgetSeconds: 180, grantedAt: ms(date(2026, 11, 1, 10, 0)), warning: oneMinute)
+check(ShieldSnooze(dictionary: warnedSnooze.dictionary) == warnedSnooze && ShieldSnooze(dictionary: insta.dictionary)?.warning == nil,
+      "a targeted grant keeps its warning in the snooze record; a pressed snooze has none")
+var unreadable = warnedSnooze.dictionary
+unreadable["warning"] = ["title": "t"] as [String: Any]
+check(ShieldSnooze(dictionary: unreadable) == ShieldSnooze(id: "ID-W", tokenKind: "application", token: "QUJD", budgetSeconds: 180, grantedAt: warnedSnooze.grantedAt),
+      "a warning this build cannot read is none: the snooze runs on")
+check(warnedSnooze.warningIdentifier == "expo_st_snooze_warning_application_QUJD"
+      && warnedSnooze.warningIdentifier == ShieldSnooze(id: "ID-X", tokenKind: "application", token: "QUJD", budgetSeconds: 60, grantedAt: 0).warningIdentifier
+      && warnedSnooze.warningIdentifier != tiktok.warningIdentifier && UnlockWarning.unlockIdentifier == "expo_st_unlock_warning",
+      "fixed identifiers: one per target (a re-grant replaces), one for the whole-block unlock")
+let warnedStep = ShieldSnoozes.recording(event: "expo_st_snooze_step_120", ofActivity: warnedSnooze.activityName,
+                                          in: [ShieldSnooze(id: "ID-W", tokenKind: "application", token: "QUJD", budgetSeconds: 180, grantedAt: warnedSnooze.grantedAt, consumedSeconds: 90, warning: oneMinute)],
+                                          now: date(2026, 11, 1, 10, 3))
+check(warnedStep.outcome == .consumed && warnedStep.snoozes[0].warning == oneMinute
+      && oneMinute.isDue(budget: 180, consumedBefore: 90, consumedAfter: warnedStep.snoozes[0].consumedSeconds),
+      "the snooze's 120 s step is recorded with its warning kept, and is the one that posts it")
+
 // MARK: - Cross-process mutex
 
 section("BlockStateLock — holders of the same file serialize; nesting; release on throw")

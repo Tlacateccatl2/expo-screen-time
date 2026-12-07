@@ -329,6 +329,13 @@ The Android counterpart of layers 2 and 3, in Kotlin (`java/expo/modules/screent
   iOS precedence) in one `update`, then tells the engine (same process,
   `refreshListener`) before it finishes, so the next poll never re-shields
   what was just lifted. `openApp` is a direct launch.
+  The unlock's optional `warning` (`UnlockWarning.kt`, the twin of the
+  Swift `UnlockWarning`) travels with the grant or the snooze record; the
+  engine marks it `posted` in the same write-back as the meter, then posts
+  it (`UnlockWarningNotifier.kt`, fixed tags), so it fires once across
+  restarts. On iOS the monitor extension posts it on the meter step that
+  crosses `budget − secondsLeft` (an extra ladder step when off the grid),
+  from the text stored with the grant in the App Group.
 - `ShieldActivity.kt` — the shield, in the `:screentime` process (already
   alive, so no React Native start on the hot path): `excludeFromRecents`,
   own task affinity, `singleTask`, `windowDisablePreview` (the first frame

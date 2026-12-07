@@ -2,6 +2,7 @@ import Foundation
 import DeviceActivity
 import FamilyControls
 import ManagedSettings
+import UserNotifications
 
 /// Keys for UserDefaults storage across extensions
 enum SharedDefaultsKeys {
@@ -36,6 +37,9 @@ enum SharedDefaultsKeys {
     /// `SuspendedSources` of the temporary unlock in progress (see
     /// BlockComposition) — what every projection must leave unshielded.
     static let unlockSuspended = "expo_st_unlock_suspended"
+    /// The `UnlockWarning` of the temporary unlock in progress, if it has
+    /// one; set and cleared with the rest of the unlock state.
+    static let unlockWarning = "expo_st_unlock_warning"
     /// `<prefix><storeName>` → true while that named `ManagedSettingsStore`
     /// may hold shields. Written by whichever process writes the store, so
     /// every process can enumerate the stores actually in use.
@@ -761,13 +765,26 @@ class SharedDefaults {
     }
 
     /// Grant `budgetSeconds` from `grantedAt`, suspending `suspended` — the
-    /// sources shielding at that moment — until relock or expiry.
-    func setUnlockState(budgetSeconds: Int, grantedAt: Date, suspended: SuspendedSources) {
+    /// sources shielding at that moment — until relock or expiry, with the
+    /// `warning` to post before the budget is spent (`nil`: none; a
+    /// renewal without one drops the previous grant's).
+    func setUnlockState(budgetSeconds: Int, grantedAt: Date, suspended: SuspendedSources, warning: UnlockWarning? = nil) {
         defaults?.set(budgetSeconds, forKey: "expo_st_unlock_budget")
         defaults?.set(0, forKey: "expo_st_unlock_consumed")
         defaults?.set(grantedAt.timeIntervalSince1970, forKey: "expo_st_unlock_granted_at")
         defaults?.set(suspended.dictionary, forKey: SharedDefaultsKeys.unlockSuspended)
+        if let warning = warning {
+            defaults?.set(warning.dictionary, forKey: SharedDefaultsKeys.unlockWarning)
+        } else {
+            defaults?.removeObject(forKey: SharedDefaultsKeys.unlockWarning)
+        }
         defaults?.synchronize()
+    }
+
+    /// The warning of the unlock in progress, if any.
+    func getUnlockWarning() -> UnlockWarning? {
+        guard let dictionary = defaults?.dictionary(forKey: SharedDefaultsKeys.unlockWarning) else { return nil }
+        return UnlockWarning(dictionary: dictionary)
     }
 
     /// What the unlock in progress suspended; nil when no grant is active. A
@@ -807,6 +824,7 @@ class SharedDefaults {
         defaults?.removeObject(forKey: "expo_st_unlock_consumed")
         defaults?.removeObject(forKey: "expo_st_unlock_granted_at")
         defaults?.removeObject(forKey: SharedDefaultsKeys.unlockSuspended)
+        defaults?.removeObject(forKey: SharedDefaultsKeys.unlockWarning)
         defaults?.synchronize()
     }
 
@@ -978,7 +996,8 @@ enum SnoozeMeter {
         calendar: Calendar = .current
     ) throws {
         var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
-        for seconds in UsageMeter.thresholds(budget: snooze.budgetSeconds) {
+        let warningAt = snooze.warning?.threshold(budget: snooze.budgetSeconds)
+        for seconds in UsageMeter.thresholds(budget: snooze.budgetSeconds, warningAt: warningAt) {
             events[DeviceActivityEvent.Name(ShieldSnooze.stepEventName(seconds))] = Set([target]).usageEvent(
                 threshold: DateComponents(hour: seconds / 3600, minute: (seconds % 3600) / 60, second: seconds % 60)
             )
@@ -989,5 +1008,58 @@ enum SnoozeMeter {
             repeats: false
         )
         try center.startMonitoring(DeviceActivityName(snooze.activityName), during: schedule, events: events)
+    }
+}
+
+// MARK: - Unlock warnings (UserNotifications)
+
+/// Posts and withdraws the `UnlockWarning` notices. The monitor extension
+/// posts (a step crossed the warning's threshold); the app withdraws (a
+/// renewal, `relock`, `blockSelection`, `unblockAll`), and so do the
+/// extensions that end a grant (spent, the day's end, a snooze press that
+/// replaces a targeted grant). Never under `BlockStateLock`: these are XPC
+/// calls. Authorization is the app's: without it `add` fails, which is
+/// ignored — the unlock never depends on the notice. Extensions post under
+/// the containing app's identity; `UserNotifications` is auto-linked by the
+/// `import`, and local notifications need no entitlement.
+enum UnlockWarningNotifications {
+    /// Post `warning` now under `identifier`, replacing any notice with that
+    /// identifier. Waits briefly for the request to reach the notification
+    /// server: an extension's process may be suspended once its callback
+    /// returns.
+    static func post(_ warning: UnlockWarning, identifier: String) {
+        let content = UNMutableNotificationContent()
+        content.title = warning.title
+        content.body = warning.body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        let center = UNUserNotificationCenter.current()
+        let done = DispatchSemaphore(value: 0)
+        center.add(request) { _ in done.signal() }
+        _ = done.wait(timeout: .now() + 2)
+    }
+
+    /// Withdraw the notices of `identifiers`, pending or shown.
+    static func remove(_ identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    /// Withdraw every unlock warning — the whole-block one and every
+    /// target's (`relock`, `blockSelection`, `unblockAll`).
+    static func removeAll() {
+        remove([UnlockWarning.unlockIdentifier])
+        let center = UNUserNotificationCenter.current()
+        let isWarning: (String) -> Bool = { $0.hasPrefix(UnlockWarning.snoozeIdentifierPrefix) }
+        center.getDeliveredNotifications { notifications in
+            let identifiers = notifications.map(\.request.identifier).filter(isWarning)
+            if !identifiers.isEmpty { center.removeDeliveredNotifications(withIdentifiers: identifiers) }
+        }
+        center.getPendingNotificationRequests { requests in
+            let identifiers = requests.map(\.identifier).filter(isWarning)
+            if !identifiers.isEmpty { center.removePendingNotificationRequests(withIdentifiers: identifiers) }
+        }
     }
 }

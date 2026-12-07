@@ -69,7 +69,9 @@ the same templates.
   `setShieldActionsForActivity` (close, unblock, defer, snooze, a direct
   `openApp`) and `drainShieldInteractions`. The engine meters the budget in
   exact seconds of use (`meteringSeconds` is 1); the shield comes back by
-  itself when the budget is spent.
+  itself when the budget is spent. The unlock's
+  [`warning`](./api/blocking.mdx#unlock-warning) notification is posted by
+  the engine.
 - **Enforcement gaps.** `getEnforcementGaps()` reports when a block was
   intended but not enforced: the user stopped the app (`stoppedByUser`), the
   system killed the engine or refused to restart it (`killedBySystem`), a

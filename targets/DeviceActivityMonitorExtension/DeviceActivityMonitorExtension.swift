@@ -210,9 +210,13 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
 
     /// A usage step fired: `<budget spent so far>` seconds of the blocked
     /// selection have been used since the unlock was granted. Record it, and
-    /// re-apply the shields once the budget is spent.
+    /// re-apply the shields once the budget is spent. The step that first
+    /// brings consumption to the grant's `UnlockWarning` threshold posts the
+    /// warning — after the lock is released (an XPC call); a spent or
+    /// failed grant withdraws it.
     private func handleUnlockStep(eventName: String) {
-        lock.withLock {
+        enum Notice { case nothing, post(UnlockWarning), withdraw }
+        let notice: Notice = lock.withLock {
             guard eventName.hasPrefix(unlockStepPrefix),
                   let stepSeconds = Int(eventName.dropFirst(unlockStepPrefix.count)),
                   stepSeconds > 0 else {
@@ -220,7 +224,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
                 // ending the unlock early beats leaving the shields off forever.
                 defaults.clearUnlockState()
                 restoreActiveSources()
-                return
+                return .withdraw
             }
 
             // Sanity bound: measured usage can never exceed the wall-clock time
@@ -230,11 +234,12 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             // grant would be consumed instantly.
             if let grantedAt = defaults.getUnlockGrantedAt(),
                !UsageMeter.isPlausible(step: stepSeconds, elapsedSeconds: Date().timeIntervalSince(grantedAt)) {
-                return
+                return .nothing
             }
 
             // Steps can arrive out of order — consumption only moves forward.
-            if stepSeconds > defaults.getUnlockConsumedSeconds() {
+            let consumedBefore = defaults.getUnlockConsumedSeconds()
+            if stepSeconds > consumedBefore {
                 defaults.setUnlockConsumedSeconds(stepSeconds)
             }
 
@@ -242,7 +247,22 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             if budget <= 0 || stepSeconds >= budget {
                 defaults.clearUnlockState()
                 restoreActiveSources()
+                return .withdraw
             }
+            // Consumption only grows, so the crossing happens once a grant.
+            if let warning = defaults.getUnlockWarning(),
+               warning.isDue(budget: budget, consumedBefore: consumedBefore, consumedAfter: max(consumedBefore, stepSeconds)) {
+                return .post(warning)
+            }
+            return .nothing
+        }
+        switch notice {
+        case .nothing:
+            break
+        case .post(let warning):
+            UnlockWarningNotifications.post(warning, identifier: UnlockWarning.unlockIdentifier)
+        case .withdraw:
+            UnlockWarningNotifications.remove([UnlockWarning.unlockIdentifier])
         }
     }
 
@@ -257,13 +277,17 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         let now = Date()
         let components = calendar.dateComponents([.hour, .minute], from: now)
         let nearMidnight = components.hour == 23 && (components.minute ?? 0) >= 58
-        lock.withLock {
+        let expired: Bool = lock.withLock {
             // Read under the lock: a grant written between a read outside it
             // and the clear would be cleared at once.
             let grantExpired = defaults.getUnlockGrantedAt().map { !calendar.isDate($0, inSameDayAs: now) } ?? false
-            guard nearMidnight || grantExpired else { return }
+            guard nearMidnight || grantExpired else { return false }
             defaults.clearUnlockState()
             restoreActiveSources()
+            return true
+        }
+        if expired {
+            UnlockWarningNotifications.remove([UnlockWarning.unlockIdentifier])
         }
     }
 
@@ -280,22 +304,42 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     /// forget the snooze and put the target's shields back (every store is
     /// re-projected: the other snoozes and the unlock still subtract).
     private func handleSnoozeStep(activityName: String, eventName: String) {
-        lock.withLock {
+        enum Notice { case nothing, post(UnlockWarning, String), withdraw(String) }
+        let notice: Notice = lock.withLock {
+            let stored = defaults.getSnoozes()
+            let before = stored.first { $0.activityName == activityName }
             let (snoozes, outcome) = ShieldSnoozes.recording(
                 event: eventName,
                 ofActivity: activityName,
-                in: defaults.getSnoozes(),
+                in: stored,
                 now: Date()
             )
             switch outcome {
             case .stale, .implausible:
-                return
+                return .nothing
             case .consumed:
                 defaults.setSnoozes(snoozes)
+                // The step that first reaches the warning's threshold posts
+                // it (consumption only grows: once a grant).
+                if let before = before, let warning = before.warning,
+                   let after = snoozes.first(where: { $0.activityName == activityName }),
+                   warning.isDue(budget: after.budgetSeconds, consumedBefore: before.consumedSeconds, consumedAfter: after.consumedSeconds) {
+                    return .post(warning, after.warningIdentifier)
+                }
+                return .nothing
             case .spent, .malformed:
                 defaults.setSnoozes(snoozes)
                 restoreActiveSources()
+                return Self.staleWarning(of: before, keeping: snoozes).map { Notice.withdraw($0) } ?? Notice.nothing
             }
+        }
+        switch notice {
+        case .nothing:
+            break
+        case .post(let warning, let identifier):
+            UnlockWarningNotifications.post(warning, identifier: identifier)
+        case .withdraw(let identifier):
+            UnlockWarningNotifications.remove([identifier])
         }
         // The spent meter runs until its day ends; the next snooze or the
         // app's next launch releases its DeviceActivity slot (this extension
@@ -307,12 +351,28 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     /// the app stopped the meter, in which case it has already forgotten
     /// the snooze and there is nothing to do.
     private func handleSnoozeIntervalEnd(activityName: String) {
-        lock.withLock {
-            let (snoozes, ended) = ShieldSnoozes.ending(activityName: activityName, in: defaults.getSnoozes())
-            guard ended else { return }
+        let identifier: String? = lock.withLock {
+            let stored = defaults.getSnoozes()
+            let (snoozes, ended) = ShieldSnoozes.ending(activityName: activityName, in: stored)
+            guard ended else { return nil }
             defaults.setSnoozes(snoozes)
             restoreActiveSources()
+            return Self.staleWarning(of: stored.first { $0.activityName == activityName }, keeping: snoozes)
         }
+        if let identifier = identifier {
+            UnlockWarningNotifications.remove([identifier])
+        }
+    }
+
+    /// The notice to withdraw now that `ended` is gone: its target's, if
+    /// it had a warning, unless a grant on the same target in `remaining`
+    /// — a newer one, same identifier — owns that notice now.
+    private static func staleWarning(of ended: ShieldSnooze?, keeping remaining: [ShieldSnooze]) -> String? {
+        guard let ended = ended, ended.warning != nil,
+              !remaining.contains(where: { $0.covers(sameTargetAs: ended) }) else {
+            return nil
+        }
+        return ended.warningIdentifier
     }
 
     // MARK: - Stores

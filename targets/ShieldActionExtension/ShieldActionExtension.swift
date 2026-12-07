@@ -374,11 +374,16 @@ class ShieldActionExtension: ShieldActionDelegate {
         let registered = center.activities.filter { ShieldSnooze.isActivityName($0.rawValue) }
 
         // 1. Record and lift, under the lock.
-        let live: Set<String> = lock.withLock {
-            let (snoozes, _) = ShieldSnoozes.granting(snooze, in: defaults.currentSnoozes())
+        let (live, replacedWarning): (Set<String>, Bool) = lock.withLock {
+            let (snoozes, replaced) = ShieldSnoozes.granting(snooze, in: defaults.currentSnoozes())
             defaults.setSnoozes(snoozes)
             projectStores()
-            return Set(snoozes.map(\.activityName))
+            return (Set(snoozes.map(\.activityName)), replaced.contains { $0.warning != nil })
+        }
+        // A targeted grant this press replaced had a warning: its notice,
+        // pending or shown, is stale (this snooze has none).
+        if replacedWarning {
+            UnlockWarningNotifications.remove([snooze.warningIdentifier])
         }
 
         // 2. Release the slots of meters without a snooze: the one this

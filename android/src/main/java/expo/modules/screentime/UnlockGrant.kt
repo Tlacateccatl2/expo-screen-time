@@ -34,6 +34,8 @@ internal data class UnlockGrant(
   val meter: UsageAccumulator = UsageAccumulator.EMPTY,
   /** The sources the grant suspended: by identity, so a source starting during the grant shields and is not metered. */
   val suspended: SuspendedSources = SuspendedSources.NONE,
+  /** The notice to post when [UnlockWarning.secondsLeft] seconds of use remain, if the caller asked for one. */
+  val warning: UnlockWarning? = null,
 ) {
   val consumedSeconds: Int
     get() = meter.consumedSeconds
@@ -78,7 +80,15 @@ internal data class UnlockGrant(
    * engine persists at most once a second while the unlock is in use.
    */
   fun isWorthPersistingOver(previous: UnlockGrant): Boolean =
-    id != previous.id || consumedSeconds != previous.consumedSeconds || meter.inUse != previous.meter.inUse
+    id != previous.id || consumedSeconds != previous.consumedSeconds || meter.inUse != previous.meter.inUse ||
+      warning?.posted != previous.warning?.posted
+
+  /** The grant's warning must be posted now ([UnlockWarning.isDue]). */
+  val isWarningDue: Boolean
+    get() = warning?.isDue(budgetSeconds, consumedSeconds) == true
+
+  /** The grant with its warning recorded as posted. */
+  fun warningPosted(): UnlockGrant = copy(warning = warning?.copy(posted = true))
 
   /** The `TemporaryUnlockGrant` JS receives for this grant; [target] is null for the whole block. */
   fun toResponse(target: Map<String, String>? = null): Map<String, Any?> = mapOf(
@@ -94,6 +104,7 @@ internal data class UnlockGrant(
     .put(GRANTED_AT, grantedAt)
     .put(METER, meter.toJson())
     .put(SUSPENDED, suspended.toJson())
+    .also { json -> warning?.let { json.put(WARNING, it.toJson()) } }
 
   companion object {
     /** The document key the grant is stored under. */
@@ -103,10 +114,16 @@ internal data class UnlockGrant(
     private const val GRANTED_AT = "grantedAt"
     private const val METER = "meter"
     private const val SUSPENDED = "suspended"
+    private const val WARNING = "warning"
 
-    /** A fresh grant of [requestedSeconds] (floored) at [nowMs], suspending [suspended]. */
-    fun grant(requestedSeconds: Int, nowMs: Long, id: String = UUID.randomUUID().toString(), suspended: SuspendedSources = SuspendedSources.NONE): UnlockGrant =
-      UnlockGrant(id, UsageMeter.budget(requestedSeconds), nowMs, suspended = suspended)
+    /** A fresh grant of [requestedSeconds] (floored) at [nowMs], suspending [suspended], with [warning]. */
+    fun grant(
+      requestedSeconds: Int,
+      nowMs: Long,
+      id: String = UUID.randomUUID().toString(),
+      suspended: SuspendedSources = SuspendedSources.NONE,
+      warning: UnlockWarning? = null,
+    ): UnlockGrant = UnlockGrant(id, UsageMeter.budget(requestedSeconds), nowMs, suspended = suspended, warning = warning?.copy(posted = false))
 
     /**
      * The grant to store when the engine writes [metered] back over the
@@ -135,7 +152,7 @@ internal data class UnlockGrant(
       // A grant without a readable suspension suspends nothing: the shields
       // stay up and the budget idles until relock — fail closed.
       val suspended = SuspendedSources.fromJson(json.optJSONObject(SUSPENDED)) ?: SuspendedSources.NONE
-      return UnlockGrant(id, budget, grantedAt, UsageAccumulator.fromJson(json.optJSONObject(METER)), suspended)
+      return UnlockGrant(id, budget, grantedAt, UsageAccumulator.fromJson(json.optJSONObject(METER)), suspended, UnlockWarning.fromJson(json.optJSONObject(WARNING)))
     }
 
     fun read(document: JSONObject): UnlockGrant? = fromJson(document.optJSONObject(KEY))
@@ -161,11 +178,11 @@ internal object TemporaryUnlockRequest {
 
   /** A request this file could judge; the block model judges the rest. */
   sealed class Verdict {
-    /** A whole-block unlock of [budgetSeconds] (floored). */
-    data class WholeBlock(val budgetSeconds: Int) : Verdict()
+    /** A whole-block unlock of [budgetSeconds] (floored), with the caller's [warning]. */
+    data class WholeBlock(val budgetSeconds: Int, val warning: UnlockWarning? = null) : Verdict()
 
-    /** A targeted unlock of [budgetSeconds] (floored) of [target] (`{ handle, type }`, unchanged). */
-    data class Targeted(val budgetSeconds: Int, val target: Map<String, String>) : Verdict()
+    /** A targeted unlock of [budgetSeconds] (floored) of [target] (`{ handle, type }`, unchanged), with the caller's [warning]. */
+    data class Targeted(val budgetSeconds: Int, val target: Map<String, String>, val warning: UnlockWarning? = null) : Verdict()
 
     data class Refused(val refusal: Refusal) : Verdict()
   }
@@ -191,11 +208,21 @@ internal object TemporaryUnlockRequest {
    * event can meter "every other app", and the contract keeps one behaviour
    * on both platforms. A targeted request only needs a well-formed handle
    * here; whether that target is shielded is the block model's verdict.
+   * [warning] is the `warning` option as it arrived ([UnlockWarning.parse]):
+   * a malformed one is `INVALID_CONFIG`, judged before the target, as on iOS.
    */
-  fun judge(requestedSeconds: Any?, target: Any?, hasActiveBlock: Boolean, containsAllowlist: Boolean): Verdict {
+  fun judge(requestedSeconds: Any?, target: Any?, hasActiveBlock: Boolean, containsAllowlist: Boolean, warning: Any? = null): Verdict {
     val requested = UsageMeter.seconds(requestedSeconds)
       ?: return refuse(INVALID_CONFIG, "budgetSeconds must be a finite number of seconds")
     val budget = UsageMeter.budget(requested)
+    val parsedWarning = when (val parsed = UnlockWarning.parse(warning)) {
+      UnlockWarning.Parsed.None -> null
+      is UnlockWarning.Parsed.Valid -> parsed.warning
+      UnlockWarning.Parsed.Invalid -> return refuse(
+        INVALID_CONFIG,
+        "warning must be { secondsLeft, title, body }: secondsLeft a number of at least 1, title and body strings",
+      )
+    }
 
     if (target != null && target != JSONObject.NULL) {
       val handle = parseTarget(target)
@@ -203,7 +230,7 @@ internal object TemporaryUnlockRequest {
           INVALID_CONFIG,
           "target must be a TokenHandle ({ handle, type }) of this device: pass one returned by getTokens or a shield interaction, unchanged",
         )
-      return Verdict.Targeted(budget, handle)
+      return Verdict.Targeted(budget, handle, parsedWarning)
     }
 
     if (containsAllowlist) {
@@ -212,7 +239,7 @@ internal object TemporaryUnlockRequest {
     if (!hasActiveBlock) {
       return refuse(NO_ACTIVE_BLOCK, "Nothing is blocked — call blockSelection or start a schedule first")
     }
-    return Verdict.WholeBlock(budget)
+    return Verdict.WholeBlock(budget, parsedWarning)
   }
 
   /**
