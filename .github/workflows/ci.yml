@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Run every job by hand (the PR filter skips jobs whose files did not change).
+  workflow_dispatch:
 
 permissions:
   contents: read
