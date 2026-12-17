@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0-adoxa.1 (2026-12-17)
+
+Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm.
+
+### Features
+
+* `temporaryUnlock(budget, { warning })`: a "time almost up" notice posted by the library when `secondsLeft` of **use** is left ([#1](https://github.com/Tlacateccatl2/expo-screen-time/pull/1))
+
 ## [0.4.0](https://github.com/magrinj/expo-screen-time/compare/v0.3.0...v0.4.0) (2026-11-23)
 
 
