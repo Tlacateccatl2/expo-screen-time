@@ -158,7 +158,8 @@ class ExpoScreenTimeModule : Module() {
     // Apps call this at render time to decide what to show; it must answer,
     // not throw. `selectableKinds.applications` is on (the picker lists
     // apps, the store holds them); categories and web domains stay off
-    // (`ApplicationInfo.category` is mostly unset; no web blocking).
+    // (`ApplicationInfo.category` is mostly unset; no web blocking), and so
+    // does the adult website filter (Apple's; Android has none to switch on).
     // `blocking` is "friction": the engine shields, and a user
     // can stop it from the Task Manager or Settings, which
     // `getEnforcementGaps` reports. The limits are the cross-platform ones
@@ -179,6 +180,7 @@ class ExpoScreenTimeModule : Module() {
         "blocking" to if (build.blocking) "friction" else "none",
         "selectableKinds" to mapOf("applications" to true, "categories" to false, "webDomains" to false),
         "webDomainBlocking" to false,
+        "adultWebFilter" to false,
         "appRemovalProtection" to if (build.blocking) "friction" else "none",
         "appInstallationBlocking" to if (build.blocking) "friction" else "none",
         "usageReports" to build.has(Feature.usageReports),

@@ -263,6 +263,37 @@ public class ScreenTimeManager: NSObject {
         }
     }
 
+    // MARK: - Adult website filter
+
+    /// Turn Apple's adult-website filter (`WebContentSettings.FilterPolicy.auto`,
+    /// the filter behind Screen Time's "Limit Adult Websites") on or off.
+    /// Its own named store (`BlockStore.adultWebFilter`), so nothing else
+    /// this module writes clears it. Safari applies a change after it is
+    /// relaunched, and turns Private Browsing off while any web filter is
+    /// set (Apple). Revoking the app's Screen Time authorization clears it.
+    /// Named stores need iOS 16: the module throws `UNSUPPORTED` below.
+    @available(iOS 16.0, *)
+    public func setAdultWebFilter(_ enabled: Bool) {
+        lock.withLock {
+            let store = store(named: BlockStore.adultWebFilter)
+            store.webContent.blockedByFilter = enabled ? .auto([], except: []) : nil
+        }
+    }
+
+    /// Whether this app's adult-website filter is on, read back from its
+    /// store: the system reports the values the app set, and clears them when
+    /// the authorization is revoked — so this is right after a relaunch, a
+    /// reinstall or a revocation, where a stored flag would not be.
+    @available(iOS 16.0, *)
+    public func isAdultWebFilterOn() -> Bool {
+        return lock.withLock {
+            if case .auto? = store(named: BlockStore.adultWebFilter).webContent.blockedByFilter {
+                return true
+            }
+            return false
+        }
+    }
+
     // MARK: - Private
 
     /// The store for a source, created per use — a `ManagedSettingsStore` is
