@@ -46,6 +46,8 @@ export const blockWebDomains: Module["blockWebDomains"] = forward("blockWebDomai
 export const unblockWebDomains: Module["unblockWebDomains"] = forward("unblockWebDomains");
 export const unblockAllWebDomains: Module["unblockAllWebDomains"] = forward("unblockAllWebDomains");
 export const getBlockedWebDomains: Module["getBlockedWebDomains"] = forward("getBlockedWebDomains");
+export const setAdultWebFilter: Module["setAdultWebFilter"] = forward("setAdultWebFilter");
+export const isAdultWebFilterOn: Module["isAdultWebFilterOn"] = forward("isAdultWebFilterOn");
 
 // Temporary unlock
 export const temporaryUnlock: Module["temporaryUnlock"] = forward("temporaryUnlock");

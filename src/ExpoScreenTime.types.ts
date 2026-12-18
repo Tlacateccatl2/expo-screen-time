@@ -145,6 +145,11 @@ export type ScreenTimeCapabilities = {
   /** `blockWebDomains` and co. work (otherwise they throw `UNSUPPORTED`). */
   webDomainBlocking: boolean;
   /**
+   * `setAdultWebFilter` and `isAdultWebFilterOn` work (otherwise they throw
+   * `UNSUPPORTED`). iOS 16 and later; `false` on Android.
+   */
+  adultWebFilter: boolean;
+  /**
    * For the authorization last granted: iOS `individual` is `friction` (the
    * user can revoke Screen Time access in Settings, then delete the app);
    * `child` is `enforced` (a parent holds the authorization).

@@ -105,6 +105,25 @@ declare class ExpoScreenTimeModule extends NativeModule<ExpoScreenTimeModuleEven
    */
   getBlockedWebDomains(): string[];
 
+  // Adult website filter
+  /**
+   * Turn Apple's own adult-website filter on or off for the whole device (the
+   * filter behind Screen Time's "Limit Adult Websites"): Safari and apps that
+   * load pages through WebKit. Kept in its own store, so `unblockAll` and the
+   * web-domain functions never touch it. Safari applies a change once it is
+   * relaunched, and turns Private Browsing off while the filter is on.
+   * Revoking Screen Time access clears it. Throws `UNAUTHORIZED` without
+   * Screen Time access; check `getCapabilities().adultWebFilter` first.
+   * @platform ios
+   */
+  setAdultWebFilter(enabled: boolean): void;
+  /**
+   * Whether this app's adult-website filter is on, read from the system (so
+   * it is `false` again once Screen Time access was revoked).
+   * @platform ios
+   */
+  isAdultWebFilterOn(): boolean;
+
   // Temporary Unlock (earned time)
   /**
    * Suspend the current block for a usage budget of `budgetSeconds`.

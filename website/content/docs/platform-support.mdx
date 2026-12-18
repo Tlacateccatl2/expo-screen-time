@@ -11,7 +11,7 @@ the same templates.
 | Platform | Status |
 |---|---|
 | **iOS 16+** | Supported. Every API on this site is implemented. |
-| **Android 7+ (API 24)** | Supported for apps: the [permission steps](./api/permissions.mdx#android), the [picker](./components.mdx#activity-picker), the [selection store](./api/selections.mdx) and the [token labels](./components.mdx#token-labels), [blocking](./api/blocking.mdx#android) and the [shield](./api/shields.mdx#android), [monitoring](./api/monitoring.mdx#android), the temporary unlock, the shield actions, the [enforcement gaps](./api/capabilities.mdx#getenforcementgaps) and the [usage reports](./api/templates.mdx). `getCapabilities().blocking` is `"friction"`. Categories, web domains and `openApplication` report their capability off and fail with the `UNSUPPORTED` error code. |
+| **Android 7+ (API 24)** | Supported for apps: the [permission steps](./api/permissions.mdx#android), the [picker](./components.mdx#activity-picker), the [selection store](./api/selections.mdx) and the [token labels](./components.mdx#token-labels), [blocking](./api/blocking.mdx#android) and the [shield](./api/shields.mdx#android), [monitoring](./api/monitoring.mdx#android), the temporary unlock, the shield actions, the [enforcement gaps](./api/capabilities.mdx#getenforcementgaps) and the [usage reports](./api/templates.mdx). `getCapabilities().blocking` is `"friction"`. Categories, web domains, the adult website filter and `openApplication` report their capability off and fail with the `UNSUPPORTED` error code. |
 | **Web** | Not supported. |
 
 ## What works on Android now
@@ -104,7 +104,8 @@ screen shared between the platforms does not crash at import or at render:
   installer: [restrictions](./api/restrictions.mdx#android)),
   `selectableKinds.applications: true`, `usageReports: true`,
   `shieldOpenApp: "direct"`, the cross-platform `limits`; `categories`,
-  `webDomains`, `webDomainBlocking` and `openApplication` are off.
+  `webDomains`, `webDomainBlocking`, `adultWebFilter` and `openApplication`
+  are off.
 - **Every function behind an off capability** fails with a coded error.
   Synchronous functions (`blockWebDomains`…) throw it;
   asynchronous ones (`openApplication`…) reject with it. `error.code` is

@@ -358,6 +358,27 @@ public class ExpoScreenTimeModule: Module {
             return screenTimeManager.getBlockedWebDomains()
         }
 
+        // MARK: - Adult website filter
+
+        // Apple's own adult-website filter, in its own store
+        // (`ScreenTimeManager.setAdultWebFilter`). Needs the authorization:
+        // without it the system would drop the setting, so the call fails
+        // instead of reporting a filter that is not there.
+        Function("setAdultWebFilter") { (enabled: Bool) throws in
+            guard #available(iOS 16.0, *) else {
+                throw screenTimeError(.unsupported, "The adult website filter requires iOS 16.0 or later")
+            }
+            guard ScreenTimePermissionRequester.isApproved(AuthorizationCenter.shared.authorizationStatus) else {
+                throw screenTimeError(.unauthorized, "Screen Time access is not approved; the adult website filter needs it")
+            }
+            screenTimeManager.setAdultWebFilter(enabled)
+        }
+
+        Function("isAdultWebFilterOn") { () -> Bool in
+            guard #available(iOS 16.0, *) else { return false }
+            return screenTimeManager.isAdultWebFilterOn()
+        }
+
         // MARK: - Reporting
 
         // MARK: - Capabilities
@@ -1736,6 +1757,7 @@ public class ExpoScreenTimeModule: Module {
                 "blocking": "none",
                 "selectableKinds": ["applications": false, "categories": false, "webDomains": false],
                 "webDomainBlocking": false,
+                "adultWebFilter": false,
                 "appRemovalProtection": "none",
                 "appInstallationBlocking": "none",
                 "usageReports": false,
@@ -1751,6 +1773,7 @@ public class ExpoScreenTimeModule: Module {
             "blocking": "enforced",
             "selectableKinds": ["applications": true, "categories": true, "webDomains": true],
             "webDomainBlocking": true,
+            "adultWebFilter": true,
             "appRemovalProtection": protection,
             "appInstallationBlocking": protection,
             // The config plugin can leave the report extension out.
