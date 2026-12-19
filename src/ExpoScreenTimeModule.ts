@@ -4,6 +4,8 @@ import type {
   BlockMode,
   EnforcementGap,
   ExpoScreenTimeModuleEvents,
+  InstalledAppMatch,
+  InstalledAppsAdded,
   ScreenTimeCapabilities,
   MonitoringConfiguration,
   ShieldConfig,
@@ -17,6 +19,8 @@ import type {
   PermissionStepId,
   ScreenTimePermissionOptions,
   ScreenTimePermissionResponse,
+  WebFilter,
+  WebFilterState,
 } from "./ExpoScreenTime.types";
 
 declare class ExpoScreenTimeModule extends NativeModule<ExpoScreenTimeModuleEvents> {
@@ -105,24 +109,29 @@ declare class ExpoScreenTimeModule extends NativeModule<ExpoScreenTimeModuleEven
    */
   getBlockedWebDomains(): string[];
 
-  // Adult website filter
+  // Web filter
   /**
-   * Turn Apple's own adult-website filter on or off for the whole device (the
-   * filter behind Screen Time's "Limit Adult Websites"): Safari and apps that
-   * load pages through WebKit. Kept in its own store, so `unblockAll` and the
+   * Set this app's web filter for the whole device, replacing the one it set
+   * before: Apple's own adult-website filter (the one behind Screen Time's
+   * "Limit Adult Websites"), a list of blocked domains, or both at once.
+   * `{ adult: false, blockedDomains: [] }` clears it. It covers Safari and
+   * apps that load pages through WebKit, with the system's "restricted" page
+   * rather than a shield. Kept in its own store, so `unblockAll` and the
    * web-domain functions never touch it. Safari applies a change once it is
-   * relaunched, and turns Private Browsing off while the filter is on.
-   * Revoking Screen Time access clears it. Throws `UNAUTHORIZED` without
+   * relaunched, and turns Private Browsing off while a filter is on. Revoking
+   * Screen Time access clears it. Keep the list short: long ones have been
+   * reported to block nothing, with no error. Throws `UNAUTHORIZED` without
    * Screen Time access; check `getCapabilities().adultWebFilter` first.
    * @platform ios
    */
-  setAdultWebFilter(enabled: boolean): void;
+  setWebFilter(filter: WebFilter): void;
   /**
-   * Whether this app's adult-website filter is on, read from the system (so
-   * it is `false` again once Screen Time access was revoked).
+   * This app's web filter, read from the system (so it is off again once
+   * Screen Time access was revoked): whether Apple's adult filter is on, and
+   * how many domains are blocked with it.
    * @platform ios
    */
-  isAdultWebFilterOn(): boolean;
+  getWebFilter(): WebFilterState;
 
   // Temporary Unlock (earned time)
   /**
@@ -218,6 +227,25 @@ declare class ExpoScreenTimeModule extends NativeModule<ExpoScreenTimeModuleEven
   getTokens(selectionId: string): Promise<TokenHandle[] | null>;
   /** Remove one item from a selection by its handle. */
   removeToken(selectionId: string, handle: string): Promise<void>;
+  /**
+   * Add the installed apps that match to a selection (created when missing):
+   * the ones on `match.packages`, plus the ones whose developer declared one
+   * of `match.categories`. Apps the engine never shields are left out, as in
+   * the picker, and so are the handles in `match.skip`. Returns how many
+   * installed apps match and the handles of those added now: never a package
+   * name, and no permission is needed. Check
+   * `getCapabilities().installedAppMatching` first.
+   * @platform android
+   */
+  addInstalledApps(
+    selectionId: string,
+    match: InstalledAppMatch & { skip?: string[] },
+  ): Promise<InstalledAppsAdded>;
+  /**
+   * How many installed apps match, storing nothing.
+   * @platform android
+   */
+  countInstalledApps(match: InstalledAppMatch): Promise<number>;
 
   // Selection Set Operations
   /** Save the union of the sources under `targetId`. */

@@ -51,9 +51,9 @@ internal val NATIVE_FUNCTIONS: List<NativeFunction> = listOf(
   sync("unblockAllWebDomains", 0),
   sync("getBlockedWebDomains", 0),
 
-  // Adult website filter
-  sync("setAdultWebFilter", 1),
-  sync("isAdultWebFilterOn", 0),
+  // Web filter
+  sync("setWebFilter", 1),
+  sync("getWebFilter", 0),
 
   // Reporting
   sync("getAppGroup", 0),
@@ -70,6 +70,8 @@ internal val NATIVE_FUNCTIONS: List<NativeFunction> = listOf(
   async("deleteSelection", 1),
   async("getTokens", 1),
   async("removeToken", 2),
+  async("addInstalledApps", 2),
+  async("countInstalledApps", 1),
   async("mergeSelections", 2),
   async("keepCommonSelections", 2),
   async("subtractSelection", 3),
@@ -103,9 +105,9 @@ internal val NATIVE_FUNCTIONS: List<NativeFunction> = listOf(
  * monitoring, the temporary unlock and the shield interactions, the
  * enforcement gaps, the report template slot and the app-control
  * restrictions. The
- * rest (web domains, the adult website filter, `getAppGroup`,
+ * rest (web domains, the web filter, `getAppGroup`,
  * `openApplication`, the debug helper) rejects `UNSUPPORTED`;
- * `getCapabilities()` reports web domains, the adult website filter and
+ * `getCapabilities()` reports web domains, the web filter and
  * `openApplication` as off.
  */
 internal val IMPLEMENTED: Set<String> = setOf(
@@ -119,6 +121,8 @@ internal val IMPLEMENTED: Set<String> = setOf(
   "deleteSelection",
   "getTokens",
   "removeToken",
+  "addInstalledApps",
+  "countInstalledApps",
   "mergeSelections",
   "keepCommonSelections",
   "subtractSelection",

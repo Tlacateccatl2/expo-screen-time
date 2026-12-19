@@ -1,4 +1,9 @@
-import type { SelectionMetadata, TokenHandle } from "./ExpoScreenTime.types";
+import type {
+  InstalledAppMatch,
+  InstalledAppsAdded,
+  SelectionMetadata,
+  TokenHandle,
+} from "./ExpoScreenTime.types";
 import ExpoScreenTimeModule from "./ExpoScreenTimeModule";
 
 /**
@@ -48,6 +53,24 @@ export function removeToken(
   handle: string,
 ): Promise<void> {
   return ExpoScreenTimeModule.removeToken(selectionId, handle);
+}
+
+/**
+ * Add the installed apps that match to a selection (Android).
+ * Resolves with a count and opaque handles, never a package name.
+ */
+export function addInstalledApps(
+  selectionId: string,
+  match: InstalledAppMatch & { skip?: string[] },
+): Promise<InstalledAppsAdded> {
+  return ExpoScreenTimeModule.addInstalledApps(selectionId, match);
+}
+
+/**
+ * Count the installed apps that match, storing nothing (Android).
+ */
+export function countInstalledApps(match: InstalledAppMatch): Promise<number> {
+  return ExpoScreenTimeModule.countInstalledApps(match);
 }
 
 /**

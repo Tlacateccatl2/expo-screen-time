@@ -129,6 +129,8 @@ export {
   subtractSelection,
   exportSelection,
   importSelection,
+  addInstalledApps,
+  countInstalledApps,
 } from "./utils";
 
 // Errors
