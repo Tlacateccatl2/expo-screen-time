@@ -23,7 +23,7 @@ describe("getCapabilities parity", () => {
   const fields = capabilityFields();
 
   it("finds the fields", () => {
-    expect(fields).toEqual(expect.arrayContaining(["blocking", "webDomainBlocking", "adultWebFilter", "limits"]));
+    expect(fields).toEqual(expect.arrayContaining(["blocking", "webDomainBlocking", "adultWebFilter", "installedAppMatching", "limits"]));
   });
 
   it.each(fields)("iOS answers %s, before and after iOS 16", (field) => {

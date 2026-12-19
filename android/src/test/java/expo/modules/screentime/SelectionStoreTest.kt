@@ -48,6 +48,42 @@ class SelectionStoreTest {
   }
 
   @Test
+  fun `addApplications adds the new ones and returns their handles only`() {
+    val store = store()
+    store.save("list", Selection(applications = setOf("com.example.chat")))
+    val added = store.addApplications("list", listOf("com.example.social", "com.example.chat", "com.example.games"), emptySet())
+    assertEquals(setOf("com.example.social", "com.example.chat", "com.example.games"), store.get("list")!!.applications)
+    // The one already there is not "added", and nothing but a handle and its type comes back.
+    assertEquals(2, added.size)
+    added.forEach { assertEquals(setOf("handle", "type"), it.keys) }
+    assertFalse(added.toString().contains("com.example"))
+    assertEquals(
+      setOf("com.example.social", "com.example.games"),
+      added.map { store.resolve(it.getValue("handle"), null)!!.second }.toSet(),
+    )
+  }
+
+  @Test
+  fun `addApplications leaves out the handles to skip, even after they were removed`() {
+    val store = store()
+    val first = store.addApplications("list", listOf("com.example.social", "com.example.games"), emptySet())
+    val offered = first.map { it.getValue("handle") }.toSet()
+    offered.forEach { store.removeToken("list", it) }
+    assertTrue(store().addApplications("list", listOf("com.example.social", "com.example.games"), offered).isEmpty())
+    assertEquals(emptySet<String>(), store.get("list")!!.applications)
+    // A new match still comes in next to them.
+    assertEquals(1, store.addApplications("list", listOf("com.example.social", "com.example.new"), offered).size)
+    assertEquals(setOf("com.example.new"), store.get("list")!!.applications)
+  }
+
+  @Test
+  fun `addApplications with nothing to add creates no selection`() {
+    val store = store()
+    assertTrue(store.addApplications("empty", emptyList(), emptySet()).isEmpty())
+    assertFalse(store.has("empty"))
+  }
+
+  @Test
   fun `a selection round-trips between instances with stable handles`() {
     store().save("social", social)
     val other = store()

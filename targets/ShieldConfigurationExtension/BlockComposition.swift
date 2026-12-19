@@ -161,10 +161,11 @@ enum BlockStore {
     static let manual = "expo_st_manual"
     /// `blockWebDomains` — the web-content filter, never shields.
     static let web = "expo_st_web"
-    /// `setAdultWebFilter` — Apple's adult-website filter (`.auto()`), never
-    /// shields. A store of its own, outside the shield-store registry: no
-    /// projection, `isBlocked`, `unblockAll` or `unblockAllWebDomains`
-    /// touches it, and the domain list in `web` never replaces it.
+    /// `setWebFilter` — Apple's adult-website filter and its extra domains
+    /// (`WebFilterRule`), never shields. A store of its own, outside the
+    /// shield-store registry: no projection, `isBlocked`, `unblockAll` or
+    /// `unblockAllWebDomains` touches it, and the domain list in `web` never
+    /// replaces it.
     static let adultWebFilter = "expo_st_adult"
     /// One per logical activity: the interval's selection plus any threshold
     /// selections that fired inside it. Cleared when the interval ends.

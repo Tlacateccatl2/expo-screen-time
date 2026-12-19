@@ -145,10 +145,15 @@ export type ScreenTimeCapabilities = {
   /** `blockWebDomains` and co. work (otherwise they throw `UNSUPPORTED`). */
   webDomainBlocking: boolean;
   /**
-   * `setAdultWebFilter` and `isAdultWebFilterOn` work (otherwise they throw
+   * `setWebFilter` and `getWebFilter` work (otherwise they throw
    * `UNSUPPORTED`). iOS 16 and later; `false` on Android.
    */
   adultWebFilter: boolean;
+  /**
+   * `addInstalledApps` and `countInstalledApps` work (otherwise they reject
+   * with `UNSUPPORTED`). Android only: iOS tells no app what is installed.
+   */
+  installedAppMatching: boolean;
   /**
    * For the authorization last granted: iOS `individual` is `friction` (the
    * user can revoke Screen Time access in Settings, then delete the app);
@@ -235,6 +240,39 @@ export type TokenHandle = {
   handle: string;
   /** Type of token */
   type: "application" | "category" | "webDomain";
+};
+
+/**
+ * Which installed apps `addInstalledApps` and `countInstalledApps` pick
+ * (Android): an app is picked by either list.
+ */
+export type InstalledAppMatch = {
+  /** Package names you know, such as a curated list: matched whole. */
+  packages?: string[];
+  /** Categories the app's developer declared (`android:appCategory`); many apps declare none. */
+  categories?: ("game" | "social")[];
+};
+
+/** What `addInstalledApps` did: a count and opaque handles, never a package name. */
+export type InstalledAppsAdded = {
+  /** How many installed apps match, those already in the selection and the skipped ones included. */
+  matched: number;
+  /** The apps added to the selection by this call. */
+  added: TokenHandle[];
+};
+
+/** The web filter `setWebFilter` sets (iOS). */
+export type WebFilter = {
+  /** Apple's own adult-website filter. */
+  adult: boolean;
+  /** Domains to block, such as `"example.com"`. */
+  blockedDomains: string[];
+};
+
+/** The web filter in force, read from the system (iOS). */
+export type WebFilterState = {
+  adult: boolean;
+  blockedDomainCount: number;
 };
 
 /**

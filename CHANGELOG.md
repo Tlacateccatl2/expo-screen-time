@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0-adoxa.3 (2026-12-19)
+
+Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm.
+
+### Features
+
+* `addInstalledApps(selectionId, match)` and `countInstalledApps(match)` (Android): add the installed apps on a list of package names, or that declare a category, to a selection; only a count and opaque handles come back. With the `installedAppMatching` capability ([#4](https://github.com/Tlacateccatl2/expo-screen-time/pull/4))
+* `setWebFilter({ adult, blockedDomains })` and `getWebFilter()` (iOS 16+): Apple's adult-website filter and a domain list as one policy. They replace 0.4.0-adoxa.2's `setAdultWebFilter` and `isAdultWebFilterOn`, which no app shipped ([#4](https://github.com/Tlacateccatl2/expo-screen-time/pull/4))
+
 ## 0.4.0-adoxa.2 (2026-12-17)
 
 Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm.

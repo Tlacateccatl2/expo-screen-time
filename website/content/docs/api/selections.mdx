@@ -89,6 +89,37 @@ malformed string, a blob made on the other platform (an iOS blob on Android
 and the reverse — no mapping between tokens and packages exists), or an
 Android blob from another install.
 
+## Installed apps (Android) [#installed-apps]
+
+Fill a selection from what is installed, such as "the games on this phone",
+instead of asking the user to find each app in the picker. Check
+`getCapabilities().installedAppMatching` first: iOS tells an app nothing about
+what is installed, and both functions reject with `UNSUPPORTED` there.
+
+### `addInstalledApps(selectionId, match): Promise<InstalledAppsAdded>` [#addinstalledapps]
+
+```typescript
+const { matched, added } = await addInstalledApps('games', {
+  packages: ['com.example.chess'], // a list you curate, matched whole
+  categories: ['game'],            // android:appCategory, as the developer declared it
+  skip: handlesTheUserRemoved,     // never added
+});
+// matched: 7, added: [{ handle: '…', type: 'application' }, …]
+```
+
+- An app is added when either list picks it. Many apps declare no category, so
+  a list has to carry the well-known ones.
+- Only `'game'` and `'social'` exist as categories. Anything else rejects
+  `INVALID_CONFIG`.
+- The apps the picker leaves out are left out here too (launchers, the dialer,
+  the keyboard, Settings, your own app).
+- It returns a count and [handles](#android), never a package name or a label,
+  and it needs no permission: it sees the apps the picker sees.
+
+### `countInstalledApps(match): Promise<number>` [#countinstalledapps]
+
+How many installed apps match, storing nothing.
+
 ## Android [#android]
 
 The same functions, over package names instead of tokens, kept native:

@@ -60,6 +60,13 @@ class ExpoScreenTimeModule : Module() {
     if (missing.isNotEmpty()) throw FeatureNotInBuildException(function, missing)
   }
 
+  /** The packages of the installed apps that [match] picks, without the ones the engine never shields. */
+  private fun installedApps(match: Map<String, Any?>): List<String> {
+    val parsed = InstalledAppMatch.parse(match)
+      ?: throw ScreenTimeException(ScreenTimeException.INVALID_CONFIG, InstalledAppMatch.SHAPE)
+    return parsed.select(LaunchableApps.installed(context), SystemExemptions.read(context))
+  }
+
   override fun definition() = ModuleDefinition {
     Name("ExpoScreenTime")
 
@@ -181,6 +188,7 @@ class ExpoScreenTimeModule : Module() {
         "selectableKinds" to mapOf("applications" to true, "categories" to false, "webDomains" to false),
         "webDomainBlocking" to false,
         "adultWebFilter" to false,
+        "installedAppMatching" to true,
         "appRemovalProtection" to if (build.blocking) "friction" else "none",
         "appInstallationBlocking" to if (build.blocking) "friction" else "none",
         "usageReports" to build.has(Feature.usageReports),
@@ -416,6 +424,18 @@ class ExpoScreenTimeModule : Module() {
     AsyncFunction("getTokens") { selectionId: String -> selections.tokens(selectionId) }
 
     AsyncFunction("removeToken") { selectionId: String, handle: String -> selections.removeToken(selectionId, handle) }
+
+    // Installed apps by list or declared category (InstalledAppMatch). Needs
+    // no permission: the launcher's `<queries>` intent, as the picker does.
+    // JS gets a count and handles, never a package name or a label.
+    AsyncFunction("addInstalledApps") { selectionId: String, match: Map<String, Any?> ->
+      val skip = InstalledAppMatch.strings(match["skip"])
+        ?: throw ScreenTimeException(ScreenTimeException.INVALID_CONFIG, "skip must be a list of handles")
+      val packages = installedApps(match)
+      mapOf("matched" to packages.size, "added" to selections.addApplications(selectionId, packages, skip.toSet()))
+    }
+
+    AsyncFunction("countInstalledApps") { match: Map<String, Any?> -> installedApps(match).size }
 
     // MARK: - Selection Set Operations
 
