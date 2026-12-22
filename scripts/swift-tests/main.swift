@@ -68,6 +68,13 @@ check(BlockStore.activity(long).count == "expo_st_activity_".count + 32 + 1 + Bl
 check(BlockStore.activity(long) != BlockStore.activity(long + "b"), "names that differ past the cap still differ")
 let names = ["a", "a ", " a", "a_", "a-", "a_b", "a b", "a/b", "A", "é", "e", "x-y", "x_y", "x y", collider, "work hours"]
 check(Set(names.map(BlockStore.activity)).count == names.count, "\(names.count) distinct names ⇒ \(names.count) distinct stores")
+
+section("BlockStore.adultWebFilter — a store of its own")
+let fixedStores = [BlockStore.manual, BlockStore.web, BlockStore.adultWebFilter]
+check(Set(fixedStores).count == fixedStores.count, "the manual, web-domain and adult-filter stores are three stores")
+check(!BlockStore.adultWebFilter.hasPrefix(BlockStore.activityPrefix), "no activity name can map to the adult-filter store")
+check(!(names + ["expo_st_adult", "adult"]).map(BlockStore.activity).contains(BlockStore.adultWebFilter),
+      "not even an activity called \"expo_st_adult\"")
 check(BlockStore.fnv1a("") == "cbf29ce484222325", "FNV-1a 64 offset basis for the empty string")
 check(BlockStore.fnv1a("a") == "af63dc4c8601ec8c", "FNV-1a 64 of \"a\" matches the reference vector")
 check(BlockStore.manual == "expo_st_manual" && BlockStore.web == "expo_st_web", "fixed names for manual and web stores")

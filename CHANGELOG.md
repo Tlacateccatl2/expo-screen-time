@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0-adoxa.2 (2026-12-17)
+
+Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm.
+
+### Features
+
+* `setAdultWebFilter(enabled)` and `isAdultWebFilterOn()` (iOS 16+): Apple's own adult-website filter (`WebContentSettings.FilterPolicy.auto`) in a named store of its own, with the `adultWebFilter` capability ([#3](https://github.com/Tlacateccatl2/expo-screen-time/pull/3))
+
 ## 0.4.0-adoxa.1 (2026-12-17)
 
 Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm.

@@ -143,6 +143,41 @@ const domains = ExpoScreenTime.getBlockedWebDomains();
 // ['facebook.com', 'tiktok.com']
 ```
 
+## Adult website filter
+
+Apple's own adult-website filter, the one behind Settings → Screen Time →
+"Limit Adult Websites" (`WebContentSettings.FilterPolicy.auto`), switched on
+by your app for the whole device. iOS 16 and later; check
+`getCapabilities().adultWebFilter` first.
+
+### `setAdultWebFilter(enabled: boolean)` [#setadultwebfilter]
+
+```typescript
+if (ExpoScreenTime.getCapabilities().adultWebFilter) {
+  ExpoScreenTime.setAdultWebFilter(true);
+}
+```
+
+- It lives in a store of its own: `unblockAll()`, `unblockAllWebDomains()`
+  and the shields never touch it, and `blockWebDomains()` writes a different
+  store. Apple documents no rule for how the two filters combine.
+- Throws `UNAUTHORIZED` without Screen Time access, and `UNSUPPORTED` before
+  iOS 16 and on Android.
+- What Apple's filter does, not this module: Safari applies a change once it
+  is relaunched, and turns Private Browsing off while any web filter is on.
+  Apple decides which sites count as adult.
+- Revoking Screen Time access in Settings clears it. Apple does not say what
+  deleting the app does, so turn it off before you offer a way out.
+
+### `isAdultWebFilterOn(): boolean` [#isadultwebfilteron]
+
+Read from the system rather than from a stored flag, so it is `false` again
+once Screen Time access was revoked.
+
+```typescript
+const on = ExpoScreenTime.isAdultWebFilterOn();
+```
+
 ## Temporary Unlock (earned time)
 
 Let the user "earn" time inside blocked apps without giving up the block.
@@ -371,7 +406,8 @@ when that happened.
   shields). The selection's apps are captured when the block is applied, as
   iOS projects them into its store: editing the selection afterwards changes
   nothing until the next `blockSelection`. Web domains are not blocked on
-  Android (`webDomainBlocking` is `false`).
+  Android (`webDomainBlocking` is `false`), and there is no adult website
+  filter (`adultWebFilter` is `false`).
 - **The app restrictions are block sources too.**
   [`denyAppRemoval()` and `denyAppInstallation()`](./restrictions.mdx#android)
   add, below your blocks, a source over the system's uninstall dialog, the

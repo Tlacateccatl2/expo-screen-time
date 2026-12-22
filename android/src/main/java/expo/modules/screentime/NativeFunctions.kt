@@ -51,6 +51,10 @@ internal val NATIVE_FUNCTIONS: List<NativeFunction> = listOf(
   sync("unblockAllWebDomains", 0),
   sync("getBlockedWebDomains", 0),
 
+  // Adult website filter
+  sync("setAdultWebFilter", 1),
+  sync("isAdultWebFilterOn", 0),
+
   // Reporting
   sync("getAppGroup", 0),
   sync("setReportTemplate", 1),
@@ -99,8 +103,9 @@ internal val NATIVE_FUNCTIONS: List<NativeFunction> = listOf(
  * monitoring, the temporary unlock and the shield interactions, the
  * enforcement gaps, the report template slot and the app-control
  * restrictions. The
- * rest (web domains, `getAppGroup`, `openApplication`, the debug helper)
- * rejects `UNSUPPORTED`; `getCapabilities()` reports web domains and
+ * rest (web domains, the adult website filter, `getAppGroup`,
+ * `openApplication`, the debug helper) rejects `UNSUPPORTED`;
+ * `getCapabilities()` reports web domains, the adult website filter and
  * `openApplication` as off.
  */
 internal val IMPLEMENTED: Set<String> = setOf(
