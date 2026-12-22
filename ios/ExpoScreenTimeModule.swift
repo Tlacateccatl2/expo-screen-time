@@ -358,25 +358,29 @@ public class ExpoScreenTimeModule: Module {
             return screenTimeManager.getBlockedWebDomains()
         }
 
-        // MARK: - Adult website filter
+        // MARK: - Web filter
 
-        // Apple's own adult-website filter, in its own store
-        // (`ScreenTimeManager.setAdultWebFilter`). Needs the authorization:
-        // without it the system would drop the setting, so the call fails
-        // instead of reporting a filter that is not there.
-        Function("setAdultWebFilter") { (enabled: Bool) throws in
+        // Apple's adult-website filter and a domain list, as one policy in
+        // its own store (`ScreenTimeManager.setWebFilter`). Needs the
+        // authorization: without it the system would drop the setting, so the
+        // call fails instead of reporting a filter that is not there.
+        Function("setWebFilter") { (filter: [String: Any]) throws in
             guard #available(iOS 16.0, *) else {
-                throw screenTimeError(.unsupported, "The adult website filter requires iOS 16.0 or later")
+                throw screenTimeError(.unsupported, "The web filter requires iOS 16.0 or later")
+            }
+            guard let adult = filter["adult"] as? Bool, let domains = filter["blockedDomains"] as? [String] else {
+                throw screenTimeError(.invalidConfig, "filter must be { adult: boolean, blockedDomains: string[] }")
             }
             guard ScreenTimePermissionRequester.isApproved(AuthorizationCenter.shared.authorizationStatus) else {
-                throw screenTimeError(.unauthorized, "Screen Time access is not approved; the adult website filter needs it")
+                throw screenTimeError(.unauthorized, "Screen Time access is not approved; the web filter needs it")
             }
-            screenTimeManager.setAdultWebFilter(enabled)
+            screenTimeManager.setWebFilter(WebFilterRule(adult: adult, blockedDomains: domains))
         }
 
-        Function("isAdultWebFilterOn") { () -> Bool in
-            guard #available(iOS 16.0, *) else { return false }
-            return screenTimeManager.isAdultWebFilterOn()
+        Function("getWebFilter") { () -> [String: Any] in
+            guard #available(iOS 16.0, *) else { return ["adult": false, "blockedDomainCount": 0] }
+            let filter = screenTimeManager.webFilter()
+            return ["adult": filter.adult, "blockedDomainCount": filter.blockedDomainCount]
         }
 
         // MARK: - Reporting
@@ -474,6 +478,16 @@ public class ExpoScreenTimeModule: Module {
 
         AsyncFunction("removeToken") { (selectionId: String, handle: String) in
             SelectionStore.shared.removeToken(selectionId, handle: handle)
+        }
+
+        // Android only: iOS tells an app nothing about what is installed, and
+        // an `ApplicationToken` cannot be made from a bundle ID.
+        AsyncFunction("addInstalledApps") { (_: String, _: [String: Any], promise: Promise) in
+            promise.reject(.unsupported, "iOS does not tell an app what is installed; check getCapabilities().installedAppMatching first")
+        }
+
+        AsyncFunction("countInstalledApps") { (_: [String: Any], promise: Promise) in
+            promise.reject(.unsupported, "iOS does not tell an app what is installed; check getCapabilities().installedAppMatching first")
         }
 
         // MARK: - Selection Set Operations
@@ -1758,6 +1772,7 @@ public class ExpoScreenTimeModule: Module {
                 "selectableKinds": ["applications": false, "categories": false, "webDomains": false],
                 "webDomainBlocking": false,
                 "adultWebFilter": false,
+                "installedAppMatching": false,
                 "appRemovalProtection": "none",
                 "appInstallationBlocking": "none",
                 "usageReports": false,
@@ -1774,6 +1789,7 @@ public class ExpoScreenTimeModule: Module {
             "selectableKinds": ["applications": true, "categories": true, "webDomains": true],
             "webDomainBlocking": true,
             "adultWebFilter": true,
+            "installedAppMatching": false,
             "appRemovalProtection": protection,
             "appInstallationBlocking": protection,
             // The config plugin can leave the report extension out.

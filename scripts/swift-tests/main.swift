@@ -79,6 +79,17 @@ check(BlockStore.fnv1a("") == "cbf29ce484222325", "FNV-1a 64 offset basis for th
 check(BlockStore.fnv1a("a") == "af63dc4c8601ec8c", "FNV-1a 64 of \"a\" matches the reference vector")
 check(BlockStore.manual == "expo_st_manual" && BlockStore.web == "expo_st_web", "fixed names for manual and web stores")
 
+// MARK: - Web filter
+
+section("WebFilterRule — one policy for the adult filter and the domain list")
+check(WebFilterRule(adult: false, blockedDomains: []) == .off, "neither ⇒ no filter")
+check(WebFilterRule(adult: true, blockedDomains: []) == .adult(blocking: []), "adult alone")
+check(WebFilterRule(adult: false, blockedDomains: ["a.com", "b.com"]) == .domains(["a.com", "b.com"]), "the list alone")
+check(WebFilterRule(adult: true, blockedDomains: ["a.com"]) == .adult(blocking: ["a.com"]), "both: the adult filter blocks the list too")
+check(WebFilterRule(adult: false, blockedDomains: [" ", ""]) == .off, "a list of blanks is no list")
+check(WebFilterRule(adult: false, blockedDomains: [" A.com", "a.com\n", "B.com"]) == .domains(["a.com", "b.com"]),
+      "trimmed, lower case, no repeats, in order")
+
 // MARK: - Union and per-store contents
 
 section("BlockComposition.storeContents — one store per source")

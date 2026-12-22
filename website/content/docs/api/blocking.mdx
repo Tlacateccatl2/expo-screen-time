@@ -143,39 +143,47 @@ const domains = ExpoScreenTime.getBlockedWebDomains();
 // ['facebook.com', 'tiktok.com']
 ```
 
-## Adult website filter
+## Web filter
 
-Apple's own adult-website filter, the one behind Settings → Screen Time →
-"Limit Adult Websites" (`WebContentSettings.FilterPolicy.auto`), switched on
-by your app for the whole device. iOS 16 and later; check
-`getCapabilities().adultWebFilter` first.
+One filter for the whole device, set by your app: Apple's own adult-website
+filter, the one behind Settings → Screen Time → "Limit Adult Websites"
+(`WebContentSettings.FilterPolicy.auto`), a list of domains to block, or both.
+iOS 16 and later; check `getCapabilities().adultWebFilter` first.
 
-### `setAdultWebFilter(enabled: boolean)` [#setadultwebfilter]
+### `setWebFilter(filter: WebFilter)` [#setwebfilter]
 
 ```typescript
 if (ExpoScreenTime.getCapabilities().adultWebFilter) {
-  ExpoScreenTime.setAdultWebFilter(true);
+  ExpoScreenTime.setWebFilter({ adult: true, blockedDomains: ["example.com"] });
 }
+// The list alone, then nothing at all:
+ExpoScreenTime.setWebFilter({ adult: false, blockedDomains: ["example.com"] });
+ExpoScreenTime.setWebFilter({ adult: false, blockedDomains: [] });
 ```
 
+- Each call replaces the whole filter, so pass both parts every time.
 - It lives in a store of its own: `unblockAll()`, `unblockAllWebDomains()`
   and the shields never touch it, and `blockWebDomains()` writes a different
-  store. Apple documents no rule for how the two filters combine.
+  store. Apple documents no rule for how two stores' filters combine, so use
+  one or the other for your domains.
+- Keep the list short. Developers report that a list of about 100 domains
+  blocks nothing, with no error.
 - Throws `UNAUTHORIZED` without Screen Time access, and `UNSUPPORTED` before
   iOS 16 and on Android.
 - What Apple's filter does, not this module: Safari applies a change once it
   is relaunched, and turns Private Browsing off while any web filter is on.
-  Apple decides which sites count as adult.
+  A blocked page shows the system's "restricted" page, not your shield. Apple
+  decides which sites count as adult.
 - Revoking Screen Time access in Settings clears it. Apple does not say what
   deleting the app does, so turn it off before you offer a way out.
 
-### `isAdultWebFilterOn(): boolean` [#isadultwebfilteron]
+### `getWebFilter(): WebFilterState` [#getwebfilter]
 
-Read from the system rather than from a stored flag, so it is `false` again
-once Screen Time access was revoked.
+Read from the system rather than from a stored flag, so it is off again once
+Screen Time access was revoked.
 
 ```typescript
-const on = ExpoScreenTime.isAdultWebFilterOn();
+const { adult, blockedDomainCount } = ExpoScreenTime.getWebFilter();
 ```
 
 ## Temporary Unlock (earned time)
@@ -406,8 +414,8 @@ when that happened.
   shields). The selection's apps are captured when the block is applied, as
   iOS projects them into its store: editing the selection afterwards changes
   nothing until the next `blockSelection`. Web domains are not blocked on
-  Android (`webDomainBlocking` is `false`), and there is no adult website
-  filter (`adultWebFilter` is `false`).
+  Android (`webDomainBlocking` is `false`), and there is no web filter
+  (`adultWebFilter` is `false`).
 - **The app restrictions are block sources too.**
   [`denyAppRemoval()` and `denyAppInstallation()`](./restrictions.mdx#android)
   add, below your blocks, a source over the system's uninstall dialog, the

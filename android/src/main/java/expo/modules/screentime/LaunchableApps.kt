@@ -2,7 +2,9 @@ package expo.modules.screentime
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.drawable.Drawable
 import android.os.Build
 import java.text.Collator
@@ -42,16 +44,9 @@ internal object LaunchableApps {
 
   fun query(context: Context): List<LaunchableApp> {
     val pm = context.packageManager
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-    } else {
-      @Suppress("DEPRECATION")
-      pm.queryIntentActivities(intent, 0)
-    }
     val host = context.packageName
     val collator = Collator.getInstance()
-    return activities.asSequence()
+    return activities(pm).asSequence()
       .map { it.activityInfo.applicationInfo }
       .filter { it.packageName != host }
       .distinctBy { it.packageName }
@@ -62,15 +57,39 @@ internal object LaunchableApps {
 
   /** The package names of [query], without loading a label (the engine's allowlist universe, refreshed on package changes). */
   fun packages(context: Context): Set<String> {
-    val pm = context.packageManager
+    return activities(context.packageManager).mapTo(HashSet()) { it.activityInfo.packageName }.also { it.remove(context.packageName) }
+  }
+
+  /**
+   * The apps of [query] with the category each declares and no label loaded,
+   * for [InstalledAppMatch]. `android:isGame`, the attribute before
+   * `appCategory`, still counts as a game. Below Android 8 there are no
+   * categories: every app is undeclared.
+   */
+  @Suppress("DEPRECATION") // FLAG_IS_GAME
+  fun installed(context: Context): List<InstalledApp> = activities(context.packageManager).asSequence()
+    .map { it.activityInfo.applicationInfo }
+    .filter { it.packageName != context.packageName }
+    .distinctBy { it.packageName }
+    .map { info ->
+      val category = when {
+        (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0 -> ApplicationInfo.CATEGORY_GAME
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> info.category
+        else -> ApplicationInfo.CATEGORY_UNDEFINED
+      }
+      InstalledApp(info.packageName, category)
+    }
+    .toList()
+
+  /** Every launcher activity this profile shows. */
+  private fun activities(pm: PackageManager): List<ResolveInfo> {
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
     } else {
       @Suppress("DEPRECATION")
       pm.queryIntentActivities(intent, 0)
     }
-    return activities.mapTo(HashSet()) { it.activityInfo.packageName }.also { it.remove(context.packageName) }
   }
 
   /** The app's label, or null when the package is not installed (or not visible). */

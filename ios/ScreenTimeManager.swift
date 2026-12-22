@@ -263,35 +263,53 @@ public class ScreenTimeManager: NSObject {
         }
     }
 
-    // MARK: - Adult website filter
+    // MARK: - Web filter
 
-    /// Turn Apple's adult-website filter (`WebContentSettings.FilterPolicy.auto`,
-    /// the filter behind Screen Time's "Limit Adult Websites") on or off.
+    /// Set this app's web filter, replacing the one it set before: Apple's
+    /// adult-website filter (`WebContentSettings.FilterPolicy.auto`, the one
+    /// behind Screen Time's "Limit Adult Websites"), a domain list, or both.
     /// Its own named store (`BlockStore.adultWebFilter`), so nothing else
-    /// this module writes clears it. Safari applies a change after it is
-    /// relaunched, and turns Private Browsing off while any web filter is
-    /// set (Apple). Revoking the app's Screen Time authorization clears it.
-    /// Named stores need iOS 16: the module throws `UNSUPPORTED` below.
+    /// this module writes clears it, and one writer for the whole policy, so
+    /// turning one part off never drops the other. Safari applies a change
+    /// after it is relaunched, and turns Private Browsing off while any web
+    /// filter is set (Apple). Revoking the app's Screen Time authorization
+    /// clears it. Named stores need iOS 16: the module throws `UNSUPPORTED`
+    /// below.
     @available(iOS 16.0, *)
-    public func setAdultWebFilter(_ enabled: Bool) {
+    func setWebFilter(_ rule: WebFilterRule) {
         lock.withLock {
             let store = store(named: BlockStore.adultWebFilter)
-            store.webContent.blockedByFilter = enabled ? .auto([], except: []) : nil
+            switch rule {
+            case .off:
+                store.webContent.blockedByFilter = nil
+            case .adult(let domains):
+                store.webContent.blockedByFilter = .auto(Self.webDomains(domains), except: [])
+            case .domains(let domains):
+                store.webContent.blockedByFilter = .specific(Self.webDomains(domains))
+            }
         }
     }
 
-    /// Whether this app's adult-website filter is on, read back from its
-    /// store: the system reports the values the app set, and clears them when
-    /// the authorization is revoked — so this is right after a relaunch, a
-    /// reinstall or a revocation, where a stored flag would not be.
+    /// The web filter in force, read back from its store: the system reports
+    /// the values the app set, and clears them when the authorization is
+    /// revoked — so this is right after a relaunch, a reinstall or a
+    /// revocation, where a stored flag would not be.
     @available(iOS 16.0, *)
-    public func isAdultWebFilterOn() -> Bool {
-        return lock.withLock {
-            if case .auto? = store(named: BlockStore.adultWebFilter).webContent.blockedByFilter {
-                return true
+    func webFilter() -> (adult: Bool, blockedDomainCount: Int) {
+        return lock.withLock { () -> (adult: Bool, blockedDomainCount: Int) in
+            switch store(named: BlockStore.adultWebFilter).webContent.blockedByFilter {
+            case .auto(let domains, except: _)?:
+                return (true, domains.count)
+            case .specific(let domains)?:
+                return (false, domains.count)
+            default:
+                return (false, 0)
             }
-            return false
         }
+    }
+
+    private static func webDomains(_ domains: [String]) -> Set<WebDomain> {
+        return Set(domains.map { WebDomain(domain: $0) })
     }
 
     // MARK: - Private

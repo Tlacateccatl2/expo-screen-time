@@ -78,6 +78,24 @@ internal class SelectionStore(private val store: StateStore) {
     result
   }
 
+  /**
+   * `addInstalledApps`: adds [packages] inside one `update`, leaving out the
+   * ones whose handle is in [skip], and returns the handles of those that
+   * were not in the selection yet. Nothing to add writes nothing.
+   */
+  fun addApplications(selectionId: String, packages: List<String>, skip: Set<String>): List<Map<String, String>> {
+    val wanted = packages.filterTo(LinkedHashSet()) { TokenHandles.derive(secret, TokenHandles.APPLICATION, it) !in skip }
+    if (wanted.isEmpty()) return emptyList()
+    return store.update { document ->
+      val current = selection(document, selectionId) ?: Selection.EMPTY
+      val added = Selection(applications = wanted - current.applications)
+      val result = current.union(added)
+      selections(document).put(selectionId, result.toJson())
+      remember(document, result)
+      TokenHandles.of(secret, added)
+    }
+  }
+
   /** The stored selection, created empty when missing — what mounting the iOS picker does (`setSelectionId` saves through the model). */
   fun load(selectionId: String): Selection = store.update { document ->
     selection(document, selectionId) ?: Selection.EMPTY.also { selections(document).put(selectionId, it.toJson()) }
