@@ -50,9 +50,14 @@ internal class ReportUsageSource(private val context: Context) {
 
   fun hasUsageAccess(): Boolean = EnforcementPermissions.hasUsageAccess(context)
 
-  /** The data of [window] as of [nowMs]: the whole stream aggregated, zeros without usage access. */
-  fun load(window: ReportWindow, nowMs: Long): ReportData {
-    val filter = ReportAppFilter(launchers = SystemExemptions.launchers(context), hostPackage = context.packageName)
+  /**
+   * The data of [window] as of [nowMs]: the whole stream aggregated, zeros
+   * without usage access. With a [selectionId], only the apps of that stored
+   * selection count; one that is missing or empty counts none.
+   */
+  fun load(window: ReportWindow, nowMs: Long, selectionId: String? = null): ReportData {
+    val only = selectionId?.let { SelectionStore(StateStore(context)).get(it)?.applications?.toSet() ?: emptySet() }
+    val filter = ReportAppFilter(launchers = SystemExemptions.launchers(context), hostPackage = context.packageName, only = only)
     val aggregator = ReportAggregator(window, filter, categories)
     val usage = usage ?: return aggregator.result(nowMs)
     if (!hasUsageAccess()) {

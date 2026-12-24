@@ -130,7 +130,7 @@ internal object ShieldCache {
       Face(LaunchableApps.label(context, packageName), LaunchableApps.icon(context, packageName))
     } catch (e: Exception) {
       // A package mid-update, a resource that fails to decode: the shield falls back to its own texts.
-      Log.w(EngineController.TAG, "face of $packageName not loaded: ${e.javaClass.simpleName}: ${e.message}")
+      Log.w(EngineController.TAG, "face of ${LogNames.app(context, packageName)} not loaded: ${LogNames.error(context, e)}")
       Face(null, null)
     }
     remember(packageName, face)

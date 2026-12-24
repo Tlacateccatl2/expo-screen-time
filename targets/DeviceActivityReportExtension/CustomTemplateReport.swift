@@ -434,6 +434,7 @@ struct TemplateNodeView: View {
                     } else {
                         value = "—"
                     }
+                case "peakHour": value = ReportPeakHour.text(of: data.hourly)
                 case "appDuration": value = formatDuration(item?.duration ?? 0)
                 case "appName": value = item?.name ?? ""
                 case "rank": value = "\(item?.rank ?? 0)"

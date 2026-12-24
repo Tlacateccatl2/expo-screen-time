@@ -83,6 +83,7 @@ import { DeviceActivityReport, Report } from 'expo-screen-time';
 | `children` | `Report.*` template | - | The report layout (see [Report Templates](./api/templates.mdx)); omit only when pairing with `setReportTemplate()` |
 | `filterSegment` | `'daily' \| 'weekly'` | `'daily'` | Time filter |
 | `filterDate` | `Date` | Today (at mount) | Date to show the report for |
+| `selectionId` | `string` | - | Report on the apps of this stored selection only; without it, every app. A missing or empty selection reports nothing (zeros on Android, an empty view on iOS). Remount after changing the selection |
 | `style` | `StyleProp<ViewStyle>` | - | Container style — must be sized to fit the template (remote views can't auto-size) |
 
 ## Token Labels [#token-labels]

@@ -75,6 +75,35 @@ class ReportAggregationTest {
     assertEquals("the pickup at 09:10:50 still goes to the first app, Contacts", 3, data.pickupsWithApplicationActivity)
   }
 
+  // MARK: A selection
+
+  @Test
+  fun `a selection's report counts its apps only, and the hours follow`() {
+    val events = arrayOf(resumed("com.a", t(9, 0)), paused("com.a", t(9, 20)), resumed("com.b", t(10, 0)), paused("com.b", t(10, 40)))
+    val data = aggregate(*events, filter = filter.copy(only = setOf("com.a")))
+    assertEquals(20 * MINUTE, data.totalDurationMs)
+    assertEquals(listOf("com.a"), data.topApps.map { it.packageName })
+    assertEquals(hourly(9 to 20 * MINUTE).toList(), data.hourlyMs.toList())
+    assertEquals(9, data.peakHour)
+    assertEquals("without a selection, every app", 60 * MINUTE, aggregate(*events).totalDurationMs)
+  }
+
+  @Test
+  fun `an empty selection counts nothing, never every app`() {
+    val data = aggregate(resumed("com.a", t(9, 0)), paused("com.a", t(9, 20)), filter = filter.copy(only = emptySet()))
+    assertEquals(0L, data.totalDurationMs)
+    assertEquals(0, data.appCount)
+    assertNull(data.peakHour)
+  }
+
+  @Test
+  fun `a launcher or the module's own shield never counts, selected or not`() {
+    val only = filter.copy(only = setOf(LAUNCHER, HOST))
+    assertEquals(false, only.counts(LAUNCHER, "Main"))
+    assertEquals(false, only.counts(HOST, ReportAppFilter.SHIELD_ACTIVITY))
+    assertEquals(true, only.counts(HOST, "Main"))
+  }
+
   // MARK: Clipping
 
   @Test

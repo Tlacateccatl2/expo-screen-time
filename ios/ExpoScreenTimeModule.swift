@@ -797,6 +797,10 @@ public class ExpoScreenTimeModule: Module {
             Prop("templateHash") { (view: ExpoScreenTimeReportView, hash: String?) in
                 view.setTemplateHash(hash)
             }
+
+            Prop("selectionId") { (view: ExpoScreenTimeReportView, selectionId: String?) in
+                view.setSelectionId(selectionId)
+            }
         }
 
         View(ExpoScreenTimeTokenLabelView.self) {

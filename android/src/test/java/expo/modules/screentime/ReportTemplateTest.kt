@@ -104,6 +104,26 @@ class ReportTemplateTest {
     assertEquals("SCREEN TIME", text("""{"text":"Screen time","uppercase":true}"""))
   }
 
+  private fun peak(vararg minutes: Pair<Int, Long>): String {
+    val hourly = LongArray(24).also { for ((hour, m) in minutes) it[hour] = m * 60_000L }.toList()
+    val resolver = ReportResolver(data.copy(hourlyMs = hourly), ReportEnglishText(PARIS))
+    return (resolver.resolve(template(node("Text", """{"bind":"peakHour"}"""))) as ReportNode.Text).text
+  }
+
+  @Test
+  fun `peakHour is the strongest hour as a range, ties to the earlier one`() {
+    assertEquals("9:00\u202FPM\u201310:00\u202FPM", peak(9 to 10, 21 to 30))
+    assertEquals("9:00\u202FAM\u201310:00\u202FAM", peak(9 to 30, 21 to 30))
+    assertEquals("the last hour ends at midnight", "11:00\u202FPM\u201312:00\u202FAM", peak(23 to 30))
+  }
+
+  @Test
+  fun `peakHour names no hour under five minutes in all`() {
+    assertEquals("—", peak())
+    assertEquals("—", peak(9 to 2, 21 to 2))
+    assertEquals("9:00\u202FAM\u201310:00\u202FAM", peak(9 to 3, 21 to 2))
+  }
+
   @Test
   fun `firstPickup renders a dash when there was none`() {
     val none = ReportResolver(data.copy(firstPickupMs = null), ReportEnglishText(PARIS))

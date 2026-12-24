@@ -29,7 +29,7 @@ internal object UnlockWarningNotifier {
     try {
       val manager = context.getSystemService(NotificationManager::class.java) ?: return
       if (!manager.areNotificationsEnabled()) {
-        Log.i(TAG, "unlock warning not posted ($tag): notifications are off for the app")
+        Log.i(TAG, "unlock warning not posted (${LogNames.app(context, tag)}): notifications are off for the app")
         return
       }
       val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -51,11 +51,11 @@ internal object UnlockWarningNotifier {
         .setContentIntent(launch)
         .build()
       manager.notify(tag, UnlockWarning.NOTIFICATION_ID, notification)
-      Log.i(TAG, "unlock warning posted ($tag)")
+      Log.i(TAG, "unlock warning posted (${LogNames.app(context, tag)})")
     } catch (e: Exception) {
       // A SecurityException on a build that lost the permission, a channel
       // the system refused: the unlock never depends on the notice.
-      Log.w(TAG, "unlock warning not posted ($tag): ${e.javaClass.simpleName}: ${e.message}")
+      Log.w(TAG, "unlock warning not posted (${LogNames.app(context, tag)}): ${e.javaClass.simpleName}: ${e.message}")
     }
   }
 

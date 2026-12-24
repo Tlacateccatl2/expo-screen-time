@@ -16,7 +16,9 @@ package expo.modules.screentime
  * - [hostPackage]: the host app counts like any other, EXCEPT for the
  *   module's own activities, which run under the host package
  *   (`AndroidManifest.xml`): the shield drawn over a blocked app and the
- *   picture-in-picture evictor are not the host being used.
+ *   picture-in-picture evictor are not the host being used;
+ * - [only]: the report is of these packages and nothing else (the view's
+ *   `selectionId`). Null is every app; an empty set is none, never every app.
  *
  * The class names are string constants, not `::class.java.name`, so the core
  * has no Android class to load; `ReportAggregationTest` checks they match.
@@ -26,9 +28,11 @@ internal data class ReportAppFilter(
   val exempt: Set<String> = DEFAULT_EXEMPT,
   val hostPackage: String? = null,
   val hostExemptClasses: Set<String> = HOST_EXEMPT_CLASSES,
+  val only: Set<String>? = null,
 ) {
   fun counts(packageName: String?, className: String?): Boolean {
     if (packageName.isNullOrEmpty()) return false
+    if (only != null && packageName !in only) return false
     if (packageName in launchers || packageName in exempt) return false
     if (packageName == hostPackage && className != null && className in hostExemptClasses) return false
     return true
@@ -108,7 +112,18 @@ internal data class ReportData(
   val pickupsWithoutApplicationActivity: Int
     get() = pickups - pickupsWithApplicationActivity
 
+  /**
+   * The hour of day with the most activity (0–23, ties to the earlier one),
+   * or null under [PEAK_MIN_MS] in all: one stray minute names no hour.
+   * `ReportPeakHour.swift`, rule for rule.
+   */
+  val peakHour: Int?
+    get() = if (hourlyMs.sum() < PEAK_MIN_MS) null else hourlyMs.indices.maxByOrNull { hourlyMs[it] }
+
   companion object {
+    /** The least activity in the window for [peakHour] to name an hour: five minutes. */
+    const val PEAK_MIN_MS = 5 * 60_000L
+
     fun empty(window: ReportWindow, nowMs: Long): ReportData = ReportAggregator(window, ReportAppFilter(emptySet())).result(nowMs)
   }
 }

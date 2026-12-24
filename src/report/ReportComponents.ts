@@ -19,7 +19,9 @@ export type ReportBinding =
   | "pickups"
   | "longestActivity"
   | "appCount"
-  | "firstPickup";
+  | "firstPickup"
+  /** The hour of day with the most activity, as a range ("9:00 PM–10:00 PM"); "—" under five minutes in all. */
+  | "peakHour";
 
 /** Item-scope binding keys (inside `Report.TopApps` / `Report.Categories`). */
 export type ReportItemBinding = "appDuration" | "appName" | "rank";
