@@ -170,6 +170,11 @@ type ShieldConfig = {
   icon?: string;                    // SF Symbol name
   backgroundColor?: string;         // hex color
   backgroundBlurStyle?: UIBlurEffectStyle; // 'light' | 'dark' | 'regular' | …
+  backgroundImage?: {               // Android: a picture behind the texts
+    asset: string;                  // a file in the app's Android assets/
+    colorMatrix?: number[];         // 4 × 5, offsets in 0–1
+    veilColor?: string;             // hex color laid over it
+  };
   primaryButton?: { text: string; color?: string; backgroundColor?: string };
   secondaryButton?: { text: string; color?: string };
 };

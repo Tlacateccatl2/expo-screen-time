@@ -76,4 +76,46 @@ class ShieldAppearanceTest {
     assertNull(ShieldAppearance.from(JSONObject("""{"title":{"text":""}}""")).title)
     assertEquals(ShieldAppearance.DEFAULT, ShieldAppearance.from(null))
   }
+
+  // MARK: The picture
+
+  private val identity = "[1,0,0,0,0, 0,1,0,0,0.5, 0,0,1,0,1, 0,0,0,1,0]"
+  private fun picture(json: String) = ShieldAppearance.from(JSONObject("""{"backgroundImage":$json}""")).picture
+
+  @Test
+  fun `a picture maps its file, matrix and veil, with the offsets as Android counts them`() {
+    val picture = picture("""{"asset":"shield/a.webp","colorMatrix":$identity,"veilColor":"#0d0e114d"}""")!!
+    assertEquals("shield/a.webp", picture.asset)
+    assertEquals(0x4D0D0E11, picture.veil)
+    val matrix = picture.androidMatrix()!!
+    assertEquals(1f, matrix[0], 0f)
+    assertEquals(127.5f, matrix[9], 0f)
+    assertEquals(255f, matrix[14], 0f)
+    val plain = picture("""{"asset":"a.webp"}""")!!
+    assertNull(plain.androidMatrix())
+    assertNull(plain.veil)
+  }
+
+  @Test
+  fun `no picture, or one malformed in any part, is the plain shield`() {
+    assertNull(ShieldAppearance.DEFAULT.picture)
+    assertNull(ShieldAppearance.from(JSONObject("""{"backgroundImage":"a.webp"}""")).picture)
+    for (bad in listOf("{}", """{"asset":""}""", """{"asset":1}""", """{"asset":"a","colorMatrix":[1,2]}""", """{"asset":"a","colorMatrix":"x"}""", """{"asset":"a","colorMatrix":${identity.replace("0.5", "\"x\"")}}""", """{"asset":"a","veilColor":"red"}""")) {
+      assertNull(bad, picture(bad))
+    }
+  }
+
+  @Test
+  fun `the picture stays on a restriction's shield, with the colours chosen for it`() {
+    val a = ShieldAppearance.from(JSONObject("""{"backgroundImage":{"asset":"a.webp"}}"""))
+    assertEquals(a.picture, a.forRestriction("t", "s").picture)
+  }
+
+  @Test
+  fun `the picture is decoded near 540 px, never under it by sampling`() {
+    assertEquals(2, ShieldAppearance.Picture.sampleSize(1440))
+    assertEquals(4, ShieldAppearance.Picture.sampleSize(2160))
+    assertEquals(1, ShieldAppearance.Picture.sampleSize(1079))
+    assertEquals(1, ShieldAppearance.Picture.sampleSize(300))
+  }
 }

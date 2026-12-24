@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0-adoxa.4 (2026-12-23)
+
+Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm. Everything new is off until the app asks for it.
+
+### Features
+
+* `<DeviceActivityReport selectionId>`: a report of one stored selection's apps; a missing or empty selection shows nothing, never every app ([#5](https://github.com/Tlacateccatl2/expo-screen-time/pull/5))
+* `peakHour` report binding: the hour with the most screen time ([#5](https://github.com/Tlacateccatl2/expo-screen-time/pull/5))
+* `setEnforcementGapAlert(config)`, `checkEnforcementGapAlert()` and `drainEnforcementGapAlerts()` (Android): one notice, in the app's words, the moment a block that is meant to hold stops being enforced. With the `enforcementGapAlert` capability ([#6](https://github.com/Tlacateccatl2/expo-screen-time/pull/6))
+* `ShieldConfig.backgroundImage` (Android): a picture behind the shield's texts, loaded only after the first frame is on screen ([#7](https://github.com/Tlacateccatl2/expo-screen-time/pull/7))
+
+### Privacy
+
+* Android: a release build's log lines no longer name the shielded app ([#5](https://github.com/Tlacateccatl2/expo-screen-time/pull/5))
+
 ## 0.4.0-adoxa.3 (2026-12-19)
 
 Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm.

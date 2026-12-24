@@ -515,6 +515,19 @@ export type UIBlurEffectStyle =
   | "systemThickMaterialDark"
   | "systemChromeMaterialDark";
 
+/** The picture behind an Android shield. */
+export type ShieldBackgroundImage = {
+  /** A file in the app's Android `assets/` folder, e.g. `"shield/calm.webp"`. Decoded at 540 px wide. */
+  asset: string;
+  /**
+   * Recolours the picture: 20 numbers, 4 rows of 5 (R, G, B, A, offset), with
+   * the offsets in 0–1, as Skia and `feColorMatrix` count them.
+   */
+  colorMatrix?: number[];
+  /** A colour laid over the picture, usually see-through (`#RRGGBBAA`), to keep the texts readable. */
+  veilColor?: string;
+};
+
 export type ShieldConfig = {
   title?: { text: string; color?: string };
   subtitle?: { text: string; color?: string };
@@ -526,6 +539,15 @@ export type ShieldConfig = {
    * @platform ios
    */
   backgroundBlurStyle?: UIBlurEffectStyle;
+  /**
+   * A picture behind the texts, over `backgroundColor`. The shield's first
+   * frame never waits for it: it fades in once that frame is on screen, and
+   * a file that is missing or malformed leaves the plain shield. Set the
+   * text colours too: the ones chosen for you only know `backgroundColor`.
+   * iOS ignores it (Apple's shield takes no picture).
+   * @platform android
+   */
+  backgroundImage?: ShieldBackgroundImage;
   primaryButton?: { text: string; color?: string; backgroundColor?: string };
   secondaryButton?: { text: string; color?: string };
 };

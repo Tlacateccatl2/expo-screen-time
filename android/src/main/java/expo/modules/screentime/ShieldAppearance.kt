@@ -23,8 +23,50 @@ internal data class ShieldAppearance(
   val primaryButton: Label?,
   val primaryButtonBackgroundColor: Int?,
   val secondaryButton: Label?,
+  val picture: Picture? = null,
 ) {
   data class Label(val text: String, val color: Int?)
+
+  /**
+   * `backgroundImage`: a picture drawn behind the texts after the first frame
+   * ([ShieldPicture]): a file of the app's Android assets, recoloured by
+   * [matrix] (4 × 5, row by row, offsets in 0–1) and covered by [veil].
+   */
+  data class Picture(val asset: String, val matrix: List<Float>?, val veil: Int?) {
+    /** The matrix as `android.graphics.ColorMatrix` counts it: offsets in 0–255. */
+    fun androidMatrix(): FloatArray? = matrix?.let { values -> FloatArray(MATRIX_SIZE) { if (it % 5 == 4) values[it] * 255f else values[it] } }
+
+    companion object {
+      /** The width the picture is decoded to, in px: a soft backdrop needs no more, and it bounds the time and the memory. */
+      const val MAX_WIDTH = 540
+      const val MATRIX_SIZE = 20
+
+      /** The largest power of two that still leaves [width] at [MAX_WIDTH] or more. */
+      fun sampleSize(width: Int): Int {
+        var sample = 1
+        while (width / (sample * 2) >= MAX_WIDTH) sample *= 2
+        return sample
+      }
+
+      /**
+       * Null for no picture, and for one that is malformed in any part: the
+       * texts' colours were chosen for the picture as recoloured and veiled,
+       * so half of it could leave them unreadable where none never does.
+       */
+      fun from(config: JSONObject?): Picture? {
+        if (config == null) return null
+        val asset = (config.opt("asset") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val matrix = if (config.isNull("colorMatrix")) {
+          null
+        } else {
+          val values = config.optJSONArray("colorMatrix")?.takeIf { it.length() == MATRIX_SIZE } ?: return null
+          List(MATRIX_SIZE) { (values.opt(it) as? Number)?.toFloat()?.takeIf { value -> value.isFinite() } ?: return null }
+        }
+        val veil = if (config.isNull("veilColor")) null else color(config.opt("veilColor") as? String) ?: return null
+        return Picture(asset, matrix, veil)
+      }
+    }
+  }
 
   /**
    * This appearance over a restriction target: the library's [title] and
@@ -86,6 +128,7 @@ internal data class ShieldAppearance(
         primaryButtonBackgroundColor = color(config.optJSONObject("primaryButton")?.optString("backgroundColor"))
           ?: color(config.optString("primaryButtonBackgroundColor")),
         secondaryButton = label(config, "secondaryButton", "secondaryButtonLabel", "secondaryButtonColor"),
+        picture = Picture.from(config.optJSONObject("backgroundImage")),
       )
     }
 
