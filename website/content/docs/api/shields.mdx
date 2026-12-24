@@ -288,6 +288,14 @@ else the manual block).
   the title colour.
 - **`backgroundBlurStyle`** is accepted and ignored: the shield is opaque,
   there is nothing behind it to blur.
+- **`backgroundImage`** (Android only) is a picture behind the texts: a file
+  of your app's Android `assets/` folder, with an optional `colorMatrix` and
+  `veilColor`. The first frame, the one that covers the blocked app, never
+  waits for it: the picture is decoded in the background at 540 px wide once
+  that frame is on screen, then fades in (at once when the user turned
+  animations off). A missing or malformed picture leaves the plain shield.
+  Set the text colours as well: the automatic ones are chosen against
+  `backgroundColor` only.
 - **Restriction targets** (the uninstall dialog, the stores, the installer
   under [`denyAppRemoval()` / `denyAppInstallation()`](./restrictions.mdx#android))
   draw the default configuration's colours and icon with the library's own

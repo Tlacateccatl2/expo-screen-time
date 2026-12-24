@@ -44,6 +44,8 @@ import java.util.UUID
  *   contrast against it ([ShieldTextColors], the same rule as iOS), and
  *   the primary button's label, chosen the same way against the colour the
  *   button is painted in, the default accent included.
+ * - **A picture** (`backgroundImage`) comes in behind the texts after the
+ *   first frame, never as part of it ([ShieldPicture]).
  * - **Restriction targets** (`denyAppRemoval`, `denyAppInstallation`:
  *   [BlockSourceKind.Restriction], named by [EXTRA_RESTRICTION]): the
  *   texts are the library's (`expo_st_shield_removal_title` and co., the
@@ -86,6 +88,8 @@ class ShieldActivity : Activity() {
   private val constructedAt = SystemClock.uptimeMillis()
   /** The phases of the last `render`, in ms, for the `shield-created` log line. */
   private var phases = ""
+  /** Counts the renders, so a picture asked for by an earlier one is dropped. */
+  private var renders = 0
 
   init {
     Log.i(EngineController.TAG, "shield-construct at=${System.currentTimeMillis()}")
@@ -185,6 +189,8 @@ class ShieldActivity : Activity() {
     root.removeAllViews()
     root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     phases = "storeMs=$storeMs windowMs=$windowMs faceMs=$faceMs viewsMs=${lap()}"
+    val render = ++renders
+    appearance.picture?.let { picture -> ShieldPicture.show(root, picture, target) { render == renders && !isFinishing && !isDestroyed } }
   }
 
   /** The restriction this shield enforces, when the target is a restriction's and no block of the user's owns it. */
