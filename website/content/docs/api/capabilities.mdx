@@ -24,6 +24,7 @@ const shortest = limits.minIntervalSeconds; // 900 on iOS
 | `webDomainBlocking` | `true` |
 | `adultWebFilter` | `true`: [`setWebFilter`](./blocking.mdx#setwebfilter) works. Android: `false`. |
 | `installedAppMatching` | `false`: iOS tells no app what is installed. Android: `true`, [`addInstalledApps`](./selections.mdx#addinstalledapps) works. |
+| `enforcementGapAlert` | `false`: the system enforces. Android: `true` in a build with the shield, [`setEnforcementGapAlert`](#setenforcementgapalert) works. |
 | `appRemovalProtection`, `appInstallationBlocking` | `"friction"` after an `individual` authorization (the user can revoke Screen Time access in Settings, which lifts them); `"enforced"` after a `child` one (a parent holds it). Android: `"friction"` in a build with the shield, the same test as `blocking`: the engine shields the system's uninstall dialog, the stores and the package installer ([restrictions](./restrictions.mdx#android)), and a user who stops the engine lifts it; `"none"` when `android.features` left the shield out. The device admin's state is a [permission step](./permissions.mdx#android), never a capability. |
 | `usageReports` | `true` when `<DeviceActivityReport />` renders data: on iOS the report extension is in the build (the config plugin can leave it out), on Android the build requests usage access (the `usageReports` feature of [`android.features`](../configuration.mdx#android-features)). |
 | `shieldOpenApp` | `"notification"`: a shield's [`openApp` action](./shields.mdx#open-app) posts a notification the user taps, which needs the `notifications` [permission step](./permissions.mdx#steps-on-ios). Android: `"direct"` (the shield launches the app). |
@@ -107,6 +108,43 @@ Scoped gaps are observed, clipped to the block's intent and kept like the
 others; a scoped gap and a whole-device gap can overlap (the coverage was
 down throughout a stop and the engine's return). Scoped gaps never merge
 with whole-device ones.
+
+## `setEnforcementGapAlert(config)` [#setenforcementgapalert]
+
+Android only (`getCapabilities().enforcementGapAlert`). One notification, in
+your words, the moment a block that is meant to hold right now stops being
+enforced:
+
+```typescript
+ExpoScreenTime.setEnforcementGapAlert({
+  title: "Shields are off",
+  body: "Tap to fix.",
+  androidChannelId: "alerts",
+  links: { usageAccess: "myapp://fix?step=usage", overlay: "myapp://fix?step=overlay", engine: "myapp://fix" },
+});
+```
+
+- **When.** Usage access or "Display over other apps" was turned off
+  (`usageAccess`, `overlay`), or the engine is down and the system refused to
+  start it again (`engine`). Only while a block applies at that instant, not
+  for a schedule that starts later. A gap of
+  [other profiles](#android-gap-scope) only is no alert.
+- **How often.** Once per gap, two a local day at most.
+- **Not on a locked phone.** With the screen off or the lock screen up, a
+  start is refused by design and retried at the unlock, so nothing is posted
+  until the phone is in use again.
+- **Withdrawn** when the gap closes or the block ends.
+- **A force stop is silent.** Nothing of a force-stopped app can run until it
+  is opened; `getEnforcementGaps()` reports that gap then.
+
+It is persisted and works with the app closed. `null` takes it away and
+forgets what was posted. Notification permission is yours to ask for; without
+it nothing is shown and nothing is counted.
+
+`checkEnforcementGapAlert()` looks now, under the same rules: call it from a
+background task to find an engine that died with nothing left running.
+`drainEnforcementGapAlerts()` returns the alerts posted since the last call,
+`{ at, reason }`, each once.
 
 ## `openApplication(handle)` [#openapplication]
 

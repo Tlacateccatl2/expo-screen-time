@@ -26,6 +26,9 @@ function forward<K extends MethodName>(name: K): Module[K] {
 // Capabilities
 export const getCapabilities: Module["getCapabilities"] = forward("getCapabilities");
 export const getEnforcementGaps: Module["getEnforcementGaps"] = forward("getEnforcementGaps");
+export const setEnforcementGapAlert: Module["setEnforcementGapAlert"] = forward("setEnforcementGapAlert");
+export const checkEnforcementGapAlert: Module["checkEnforcementGapAlert"] = forward("checkEnforcementGapAlert");
+export const drainEnforcementGapAlerts: Module["drainEnforcementGapAlerts"] = forward("drainEnforcementGapAlerts");
 export const openApplication: Module["openApplication"] = forward("openApplication");
 
 // Permissions

@@ -78,6 +78,7 @@ the same templates.
   reboot (`unknown`), or usage access / the overlay permission was revoked
   (`permissionRevoked`, open while it is). Details on the
   [capabilities page](./api/capabilities.mdx#getenforcementgaps).
+  `setEnforcementGapAlert` posts a notification of yours when one opens.
 - **Usage reports.** `<DeviceActivityReport />` renders the same `Report.*`
   templates as iOS, natively, from the device's UsageEvents: screen time,
   pickups (every screen wake), the longest session, the first pickup, hourly
@@ -103,7 +104,7 @@ screen shared between the platforms does not crash at import or at render:
   (the engine shields the uninstall dialog, the stores and the package
   installer: [restrictions](./api/restrictions.mdx#android)),
   `selectableKinds.applications: true`, `usageReports: true`,
-  `shieldOpenApp: "direct"`, `installedAppMatching: true`, the cross-platform
+  `shieldOpenApp: "direct"`, `installedAppMatching: true`, `enforcementGapAlert: true`, the cross-platform
   `limits`; `categories`,
   `webDomains`, `webDomainBlocking`, `adultWebFilter` and `openApplication`
   are off.

@@ -155,6 +155,12 @@ export type ScreenTimeCapabilities = {
    */
   installedAppMatching: boolean;
   /**
+   * `setEnforcementGapAlert` works (otherwise it throws `UNSUPPORTED`).
+   * Android builds with the shield only: there the library's engine enforces
+   * and can be stopped; on iOS the system enforces.
+   */
+  enforcementGapAlert: boolean;
+  /**
    * For the authorization last granted: iOS `individual` is `friction` (the
    * user can revoke Screen Time access in Settings, then delete the app);
    * `child` is `enforced` (a parent holds the authorization).
@@ -223,6 +229,37 @@ export type EnforcementGap = {
    * @platform android
    */
   scope?: "otherProfiles";
+};
+
+/** Why an enforcement gap alert was posted: the permission that is off, or the engine that is down. */
+export type EnforcementGapAlertReason = "usageAccess" | "overlay" | "engine";
+
+/**
+ * `setEnforcementGapAlert`: the one notification the library posts when a
+ * block that is meant to hold right now stops being enforced. The text is
+ * yours, posted as is.
+ */
+export type EnforcementGapAlertConfig = {
+  title: string;
+  body: string;
+  /**
+   * The notification channel to post on. Default (or when no channel of that
+   * id exists): the library's own `expo_st_enforcement_gap` channel, named by
+   * the overridable string resource `expo_st_enforcement_gap_channel`.
+   */
+  androidChannelId?: string;
+  /**
+   * What a tap opens, by reason: a deep link of this app (it is never offered
+   * to another one). Without one, the app opens as from its icon.
+   */
+  links?: Partial<Record<EnforcementGapAlertReason, string>>;
+};
+
+/** One alert the library posted. */
+export type EnforcementGapAlertPosted = {
+  /** Unix ms. */
+  at: number;
+  reason: EnforcementGapAlertReason;
 };
 
 // ============================================================================

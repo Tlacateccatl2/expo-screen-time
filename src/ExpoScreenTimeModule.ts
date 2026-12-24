@@ -3,6 +3,8 @@ import { NativeModule, requireNativeModule } from "expo";
 import type {
   BlockMode,
   EnforcementGap,
+  EnforcementGapAlertConfig,
+  EnforcementGapAlertPosted,
   ExpoScreenTimeModuleEvents,
   InstalledAppMatch,
   InstalledAppsAdded,
@@ -54,6 +56,24 @@ declare class ExpoScreenTimeModule extends NativeModule<ExpoScreenTimeModuleEven
    * access was seen granted and closes when it is seen granted again.
    */
   getEnforcementGaps(since?: number): Promise<EnforcementGap[]>;
+  /**
+   * Post one notification, in your words, the moment a block that is meant to
+   * hold stops being enforced: usage access or the overlay permission was
+   * turned off, or the engine could not start again. Once per gap, two a
+   * day at most, never while the phone is locked or its screen is off, and
+   * withdrawn when the gap closes. Persisted: set it again only to change the
+   * words. `null` takes it away and forgets what was posted. Android only:
+   * throws `UNSUPPORTED` unless `getCapabilities().enforcementGapAlert`.
+   */
+  setEnforcementGapAlert(config: EnforcementGapAlertConfig | null): void;
+  /**
+   * Look for a gap now and post the alert if one is due, under the same
+   * rules. For a background task: it finds an engine that died with nothing
+   * left running to notice.
+   */
+  checkEnforcementGapAlert(): Promise<void>;
+  /** The alerts posted since the last call, oldest first. Each is returned once. */
+  drainEnforcementGapAlerts(): Promise<EnforcementGapAlertPosted[]>;
   /**
    * Bring an app to the foreground by handle. iOS cannot launch another app:
    * rejects `UNSUPPORTED` unless `getCapabilities().openApplication`.

@@ -38,10 +38,10 @@ class ExpoScreenTimeModule : Module() {
   private val observer = java.util.concurrent.Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "expo-st-gaps") }
 
   /** [EnforcementGapRecorder.observe] on the observer thread, for the lifecycle hooks and `getEnforcementGaps`; waits when [sync]. */
-  internal fun observe(reason: String, sync: Boolean) {
+  internal fun observe(reason: String, sync: Boolean, mayAlert: Boolean = false) {
     val task = observer.submit {
       try {
-        gaps.observe(reason)
+        gaps.observe(reason, mayAlert)
       } catch (e: Exception) {
         android.util.Log.w(EngineController.TAG, "enforcement gaps not observed ($reason): ${e.javaClass.simpleName}: ${e.message}")
       }
@@ -189,6 +189,7 @@ class ExpoScreenTimeModule : Module() {
         "webDomainBlocking" to false,
         "adultWebFilter" to false,
         "installedAppMatching" to true,
+        "enforcementGapAlert" to build.blocking,
         "appRemovalProtection" to if (build.blocking) "friction" else "none",
         "appInstallationBlocking" to if (build.blocking) "friction" else "none",
         "usageReports" to build.has(Feature.usageReports),
@@ -214,6 +215,29 @@ class ExpoScreenTimeModule : Module() {
       requireInBuild("getEnforcementGaps", Feature.blocking)
       observe("getEnforcementGaps", sync = true)
       promise.resolve(gaps.gaps(since?.toLong()))
+    }
+
+    // The app's own words, posted by whichever process finds that a block
+    // meant to hold right now is not enforced (EnforcementGapAlert). JS sets
+    // it once (and again when its language changes); null takes it away.
+    Function("setEnforcementGapAlert") { config: Map<String, Any?>? ->
+      requireInBuild("setEnforcementGapAlert", Feature.blocking)
+      when (val parsed = EnforcementGapAlert.parse(config)) {
+        EnforcementGapAlert.Parsed.None -> gaps.setAlert(null)
+        is EnforcementGapAlert.Parsed.Valid -> gaps.setAlert(parsed.config)
+        EnforcementGapAlert.Parsed.Invalid -> throw ScreenTimeException(ScreenTimeException.INVALID_CONFIG, EnforcementGapAlert.SHAPE)
+      }
+    }
+
+    AsyncFunction("checkEnforcementGapAlert") { promise: Promise ->
+      requireInBuild("checkEnforcementGapAlert", Feature.blocking)
+      observe("alertCheck", sync = true, mayAlert = true)
+      promise.resolve(null)
+    }
+
+    AsyncFunction("drainEnforcementGapAlerts") { promise: Promise ->
+      requireInBuild("drainEnforcementGapAlerts", Feature.blocking)
+      promise.resolve(gaps.drainAlerts())
     }
 
     // MARK: - App Control

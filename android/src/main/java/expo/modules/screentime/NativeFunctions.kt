@@ -21,6 +21,9 @@ internal val NATIVE_FUNCTIONS: List<NativeFunction> = listOf(
   // Capabilities
   sync("getCapabilities", 0),
   async("getEnforcementGaps", 1),
+  sync("setEnforcementGapAlert", 1),
+  async("checkEnforcementGapAlert", 0),
+  async("drainEnforcementGapAlerts", 0),
   async("openApplication", 1),
 
   // Permissions
@@ -155,6 +158,9 @@ internal val IMPLEMENTED: Set<String> = setOf(
   "clearShieldActions",
   // Enforcement gaps
   "getEnforcementGaps",
+  "setEnforcementGapAlert",
+  "checkEnforcementGapAlert",
+  "drainEnforcementGapAlerts",
   // Usage reports
   "setReportTemplate",
   "clearReportTemplate",

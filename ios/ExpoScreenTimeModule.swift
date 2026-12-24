@@ -398,6 +398,20 @@ public class ExpoScreenTimeModule: Module {
                 .map(\.dictionary)
         }
 
+        // Apple's own system draws the shield and nothing of ours can stop:
+        // there is no moment to tell about, so these are Android's.
+        Function("setEnforcementGapAlert") { (_: [String: Any]?) throws in
+            throw screenTimeError(.unsupported, "The enforcement gap alert is Android only; check getCapabilities().enforcementGapAlert first")
+        }
+
+        AsyncFunction("checkEnforcementGapAlert") { (promise: Promise) in
+            promise.reject(.unsupported, "The enforcement gap alert is Android only; check getCapabilities().enforcementGapAlert first")
+        }
+
+        AsyncFunction("drainEnforcementGapAlerts") { (promise: Promise) in
+            promise.reject(.unsupported, "The enforcement gap alert is Android only; check getCapabilities().enforcementGapAlert first")
+        }
+
         AsyncFunction("openApplication") { (_: String, promise: Promise) in
             promise.reject(.unsupported, "iOS cannot open another app; check getCapabilities().openApplication first")
         }
@@ -1777,6 +1791,7 @@ public class ExpoScreenTimeModule: Module {
                 "webDomainBlocking": false,
                 "adultWebFilter": false,
                 "installedAppMatching": false,
+                "enforcementGapAlert": false,
                 "appRemovalProtection": "none",
                 "appInstallationBlocking": "none",
                 "usageReports": false,
@@ -1794,6 +1809,7 @@ public class ExpoScreenTimeModule: Module {
             "webDomainBlocking": true,
             "adultWebFilter": true,
             "installedAppMatching": false,
+            "enforcementGapAlert": false,
             "appRemovalProtection": protection,
             "appInstallationBlocking": protection,
             // The config plugin can leave the report extension out.
