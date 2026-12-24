@@ -1,7 +1,6 @@
 package expo.modules.screentime
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -82,24 +81,6 @@ internal object UnlockWarningNotifier {
     }
   }
 
-  /**
-   * The channel to post on: the caller's when the app created it, else the
-   * library's, created here if missing (high importance: the notice must
-   * reach the user inside the unlocked app).
-   */
-  private fun channel(context: Context, manager: NotificationManager, requested: String?): String {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return UnlockWarning.DEFAULT_CHANNEL_ID
-    if (requested != null && manager.getNotificationChannel(requested) != null) return requested
-    if (requested != null) Log.w(TAG, "unlock warning: no channel '$requested'; posting on ${UnlockWarning.DEFAULT_CHANNEL_ID}")
-    if (manager.getNotificationChannel(UnlockWarning.DEFAULT_CHANNEL_ID) == null) {
-      manager.createNotificationChannel(
-        NotificationChannel(
-          UnlockWarning.DEFAULT_CHANNEL_ID,
-          context.getString(R.string.expo_st_unlock_warning_channel),
-          NotificationManager.IMPORTANCE_HIGH,
-        ),
-      )
-    }
-    return UnlockWarning.DEFAULT_CHANNEL_ID
-  }
+  private fun channel(context: Context, manager: NotificationManager, requested: String?): String =
+    NoticeChannels.resolve(context, manager, requested, UnlockWarning.DEFAULT_CHANNEL_ID, R.string.expo_st_unlock_warning_channel)
 }

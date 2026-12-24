@@ -30,6 +30,11 @@ import java.util.TimeZone
  * | app launch, foreground, `getEnforcementGaps` | app | [observe] |
  * | `getEnforcementGaps(since)` | app | [gaps] |
  *
+ * Every fold also shows the result to the app's alert, when it set one
+ * ([EnforcementGapAlert]): the folds that can find an engine or a permission
+ * gone may post it, the others only withdraw it. What to do is decided in
+ * the fold's own `update`; a notice is posted after it, outside the lock.
+ *
  * The intent ([EnforcementIntent.of]) is read from the document the fold
  * runs on: the manual block, the monitoring state and the restrictions as
  * they are, in the device's current zone. A release reads it **before** the caller clears
@@ -50,6 +55,7 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
       it.engineStarted(now, pid, exits() ?: emptyList(), engineProcess, boot.timeMs, boot.count, intent(document))
     }
     for (gap in tracker.gaps.filter { it.isEngineFamily && it.to == now }) Log.i(TAG, "enforcement gap closed at start: ${describe(gap)}")
+    show(observeAlert(document, tracker, now, mayPost = false))
   }
 
   /**
@@ -63,13 +69,18 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
    */
   fun engineRefused(detail: String, certain: Boolean) {
     try {
-      store.update { document ->
-        if (!store.engineDesired) return@update
+      val mayPost = mayPostAlert()
+      val notice = store.update { document ->
+        if (!store.engineDesired) return@update null
         val before = EnforcementGapTracker.load(document)
-        if (!certain && before.run?.pid?.let { engineAlive(it) } == true) return@update
-        val after = EnforcementGapTracker.update(document) { it.engineRefused(System.currentTimeMillis(), detail) }
+        if (!certain && before.run?.pid?.let { engineAlive(it) } == true) return@update null
+        val now = System.currentTimeMillis()
+        val after = EnforcementGapTracker.update(document) { it.engineRefused(now, detail) }
         if (after.hasOpenEngineGap && !before.hasOpenEngineGap) Log.i(TAG, "enforcement gap open: start refused ($detail)")
+        // A gap already open counts too: refused under the keyguard, and again after the unlock.
+        observeAlert(document, after, now, mayPost)
       }
+      show(notice)
     } catch (e: Exception) {
       Log.w(TAG, "refused start not recorded: ${e.javaClass.simpleName}: ${e.message}")
     }
@@ -80,7 +91,12 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
    * (usage access and the overlay: [EnforcementGapTracker.ENFORCEMENT_STEPS])
    * and, for `ACTION_SHUTDOWN`, the shutdown mark. Its own `update`.
    */
-  fun heartbeat(pid: Int, reason: String, shutdown: Boolean = false) = store.update { document ->
+  fun heartbeat(pid: Int, reason: String, shutdown: Boolean = false) {
+    val mayPost = !shutdown && mayPostAlert()
+    show(store.update { document -> beat(document, pid, reason, shutdown, mayPost) })
+  }
+
+  private fun beat(document: JSONObject, pid: Int, reason: String, shutdown: Boolean, mayPost: Boolean): Notice? {
     val now = System.currentTimeMillis()
     val missing = EnforcementGapTracker.ENFORCEMENT_STEPS - granted()
     val coverage = accessibility()
@@ -94,6 +110,7 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
     if (!after.hasOpenPermissionGap && before.hasOpenPermissionGap) Log.i(TAG, "enforcement gap closed: permissions back ($reason)")
     logCoverage(before, after, coverage, reason)
     if (shutdown) Log.i(TAG, "shutdown beat at $now")
+    return observeAlert(document, after, now, mayPost)
   }
 
   /**
@@ -116,6 +133,7 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
       withExits.engineStopped(now, alive, boot.timeMs, boot.count, intentBefore)
     }
     for (gap in tracker.gaps.filter { it.to == now }) Log.i(TAG, "enforcement gap closed at release: ${describe(gap)}")
+    show(observeAlert(document, tracker, now, mayPost = false))
   }
 
   /**
@@ -142,9 +160,16 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
    * engine is started again) and the permissions, then settles the open
    * gaps under the current intent, in one `update`. A history that cannot
    * be read is skipped, not passed empty. Off the main thread (binder
-   * calls under the cross-process lock).
+   * calls under the cross-process lock). [mayAlert]: the look is the app's
+   * background check (`checkEnforcementGapAlert`), which may post the alert;
+   * with the app open there is a screen to say it on.
    */
-  fun observe(reason: String) = store.update { document ->
+  fun observe(reason: String, mayAlert: Boolean = false) {
+    val mayPost = mayAlert && mayPostAlert()
+    show(store.update { document -> look(document, reason, mayPost) })
+  }
+
+  private fun look(document: JSONObject, reason: String, mayPost: Boolean): Notice? {
     val now = System.currentTimeMillis()
     val boot = boot()
     val intent = intent(document)
@@ -163,6 +188,7 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
     }
     if (after.gaps != before.gaps) Log.i(TAG, "enforcement gaps observed ($reason): ${after.gaps.size} (${after.gaps.count { it.isOpen }} open)")
     logCoverage(before, after, coverage, reason)
+    return observeAlert(document, after, now, mayPost)
   }
 
   private fun logCoverage(before: EnforcementGapTracker, after: EnforcementGapTracker, coverage: AccessibilityCoverage, reason: String) {
@@ -179,6 +205,59 @@ internal class EnforcementGapRecorder(private val context: Context, private val 
   fun clockShifted(deltaMs: Long) = store.update { document ->
     EnforcementGapTracker.update(document) { it.clockShifted(deltaMs) }
     Unit
+  }
+
+  // MARK: - The alert
+
+  /** What a fold leaves to do once its `update` is over. */
+  private class Notice(val config: EnforcementGapAlert.Config, val post: EnforcementGapAlert.Reason?)
+
+  /**
+   * Shows the alert the fold's result, inside the fold's `update`. Null when
+   * there is no alert set or nothing to do; a [Notice] without a reason
+   * withdraws.
+   */
+  private fun observeAlert(document: JSONObject, tracker: EnforcementGapTracker, now: Long, mayPost: Boolean): Notice? {
+    val alert = EnforcementGapAlert.load(document) ?: return null
+    val intended = intent(document).windows(now, now + 1).isNotEmpty()
+    val off = EnforcementGapAlert.off(tracker, EnforcementGapTracker.ENFORCEMENT_STEPS - granted(), intended)
+    val decision = alert.observe(off, now, TimeZone.getDefault(), mayPost)
+    if (decision.alert != alert) EnforcementGapAlert.store(document, decision.alert)
+    return if (decision.post != null || decision.withdraw) Notice(alert.config, decision.post) else null
+  }
+
+  private fun show(notice: Notice?) {
+    if (notice == null) return
+    if (notice.post != null) EnforcementGapAlertNotifier.post(context, notice.config, notice.post) else EnforcementGapAlertNotifier.cancel(context)
+  }
+
+  /**
+   * Whether an alert could go out now: one is set, it would be shown, and
+   * the phone is in use. With the screen off or the keyguard up a start is
+   * refused by design and retried at the unlock
+   * ([ForegroundStartExemption.blockedBy]): no news until then.
+   */
+  private fun mayPostAlert(): Boolean {
+    val config = store.read { EnforcementGapAlert.load(it) }?.config ?: return false
+    return ForegroundStartExemption.blockedBy(context) == null && EnforcementGapAlertNotifier.canPost(context, config)
+  }
+
+  /** `setEnforcementGapAlert`: new words keep what was already told; null forgets it all and withdraws the notice. */
+  fun setAlert(config: EnforcementGapAlert.Config?) {
+    // Apps set it at every launch: the same words write nothing.
+    if (store.read { EnforcementGapAlert.load(it) }?.config == config) return
+    store.update { document ->
+      val current = EnforcementGapAlert.load(document)
+      EnforcementGapAlert.store(document, config?.let { current?.copy(config = it) ?: EnforcementGapAlert(it) })
+    }
+    if (config == null) EnforcementGapAlertNotifier.cancel(context)
+  }
+
+  /** `drainEnforcementGapAlerts`: what was posted since the last call, oldest first, as JS records. */
+  fun drainAlerts(): List<Map<String, Any?>> = store.update { document ->
+    val alert = EnforcementGapAlert.load(document) ?: return@update emptyList()
+    if (alert.undrained.isNotEmpty()) EnforcementGapAlert.store(document, alert.copy(undrained = emptyList()))
+    alert.undrained.map { mapOf("at" to it.at, "reason" to it.reason.name) }
   }
 
   // MARK: - The inputs

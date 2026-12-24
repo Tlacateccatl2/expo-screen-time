@@ -44,7 +44,8 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * (`lifts`) and the interaction queue (`shieldInteractions`), each read and
  * written through its pure codec ([UnlockGrant], [ShieldSnoozes],
  * [ShieldLifts], [ShieldInteractionQueue]) inside one `update`; and the
- * app-control restrictions (`restrictions`, [Restrictions]).
+ * app-control restrictions (`restrictions`, [Restrictions]); and the alert
+ * the app set for a block that stopped holding (`gapAlert`, [EnforcementGapAlert]).
  */
 internal class StateStore(private val directory: File) {
   constructor(context: Context) : this(File(context.noBackupFilesDir, "expo_screen_time"))
