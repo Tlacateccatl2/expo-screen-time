@@ -482,10 +482,10 @@ internal class EngineLoop(private val context: Context) {
     val now = SystemClock.uptimeMillis()
     if (ShieldPolicy.shields(packageName, sources, launchable, exempt, lifted)) {
       when {
-        ShieldActivity.showing == packageName -> Log.i(TAG, "hint target=$packageName already shielded ageMs=${now - eventAtUptime}")
-        now <= evictingUntil -> Log.i(TAG, "hint target=$packageName during an eviction; left to the follow-up")
+        ShieldActivity.showing == packageName -> Log.i(TAG, "hint target=${LogNames.app(context, packageName)} already shielded ageMs=${now - eventAtUptime}")
+        now <= evictingUntil -> Log.i(TAG, "hint target=${LogNames.app(context, packageName)} during an eviction; left to the follow-up")
         else -> {
-          Log.i(TAG, "detected target=$packageName via=accessibility ageMs=${now - eventAtUptime} hints=$hints recentPolls=$recentPolls")
+          Log.i(TAG, "detected target=${LogNames.app(context, packageName)} via=accessibility ageMs=${now - eventAtUptime} hints=$hints recentPolls=$recentPolls")
           // The event's instant on the wall clock, the clock of the poll's UsageStats events.
           shield(packageName, arrivedAt = System.currentTimeMillis() - (now - eventAtUptime))
         }
@@ -732,7 +732,7 @@ internal class EngineLoop(private val context: Context) {
       liftedApplied = lifts.apps
       if (sources != before || lifted != liftedBefore) applySources(reason, before)
       if (grant != null) Log.i(TAG, "unlock in force ($reason): remaining=${grant!!.remainingSeconds(now, zone)} s metered=$metered")
-      if (snoozes.isNotEmpty()) Log.i(TAG, "snoozes in force ($reason): ${snoozes.map { "${it.token}:${it.remainingSeconds}s" }}")
+      if (snoozes.isNotEmpty()) Log.i(TAG, "snoozes in force ($reason): ${snoozes.map { "${LogNames.app(context, it.token)}:${it.remainingSeconds}s" }}")
     }
     arm(
       listOfNotNull(
@@ -774,7 +774,7 @@ internal class EngineLoop(private val context: Context) {
     ShieldWarmer.warm(context, BlockComposition.union(sources), reason)
     // A shield over an app the new sources allow (or a snooze lifted) goes away at once.
     ShieldActivity.showing?.let { if (!ShieldPolicy.shields(it, sources, launchable, exempt, lifted)) ShieldActivity.dismiss() }
-    Log.i(TAG, "block in force ($reason): sources=${sources.map { "${it.kind}:${it.mode}:${it.applications.size}" }} lifted=$lifted launchable=${launchable.size} exempt=${exempt.size}")
+    Log.i(TAG, "block in force ($reason): sources=${sources.map { "${it.kind}:${it.mode}:${it.applications.size}" }} lifted=${LogNames.apps(context, lifted)} launchable=${launchable.size} exempt=${exempt.size}")
     // The sources changed while polling: the next poll replays the history
     // to find an app of the new sources already on screen (the standing check).
     if (before.isNotEmpty() && polling) restartWindow(SEED_MS)
@@ -933,7 +933,7 @@ internal class EngineLoop(private val context: Context) {
     val targets = if (replay) emptySet() else ShieldPolicy.targets(cameForward.keys.filterTo(LinkedHashSet()) { it in visibleNow }, sources, launchable, exempt, lifted)
     if (targets.isNotEmpty()) {
       val target = targets.first()
-      Log.i(TAG, "detected target=$target eventAt=${cameForward[target]} ageMs=${now - cameForward[target]!!} pollLateMs=$pollLateMs queryMs=$queryMs recentPolls=$recentPolls")
+      Log.i(TAG, "detected target=${LogNames.app(context, target)} eventAt=${cameForward[target]} ageMs=${now - cameForward[target]!!} pollLateMs=$pollLateMs queryMs=$queryMs recentPolls=$recentPolls")
       shield(target, arrivedAt = cameForward[target])
       return
     }
@@ -952,7 +952,7 @@ internal class EngineLoop(private val context: Context) {
       val count = reenforced[target] ?: 0
       if (count < MAX_REENFORCE) {
         reenforced[target] = count + 1
-        Log.i(TAG, "re-enforce target=$target eventAt=$now visible=${visibleNow} resumed=${tracker.resumed}")
+        Log.i(TAG, "re-enforce target=${LogNames.app(context, target)} eventAt=$now visible=${LogNames.apps(context, visibleNow)} resumed=${LogNames.apps(context, tracker.resumed)}")
         shield(target)
       }
     }
@@ -1003,7 +1003,7 @@ internal class EngineLoop(private val context: Context) {
     // start would only reach `onNewIntent`. Never in a default build, never
     // after a shield that was shown and has gone (a trampoline, a reopen).
     if (ShieldPolicy.isSameArrival(target, arrivedAt, detectorDeclared, lastShieldTarget, lastShieldWall, up - lastShieldAt, SHIELD_DEDUP_MS, ShieldActivity.showing, shownSinceLaunch)) {
-      Log.i(TAG, "shield for $target launched ${up - lastShieldAt} ms ago for this arrival; not again")
+      Log.i(TAG, "shield for ${LogNames.app(context, target)} launched ${up - lastShieldAt} ms ago for this arrival; not again")
       return
     }
     lastShieldAt = up
@@ -1019,7 +1019,7 @@ internal class EngineLoop(private val context: Context) {
       // after which the next event is caught normally.
       if (!lockTaskRecorded) {
         lockTaskRecorded = true
-        Log.w(TAG, "screen pinning active: the shield cannot start over $target")
+        Log.w(TAG, "screen pinning active: the shield cannot start over ${LogNames.app(context, target)}")
         store.recordEngineFailure("shield:lock-task", "An app is pinned (screen pinning)")
       }
       return
@@ -1075,7 +1075,7 @@ internal class EngineLoop(private val context: Context) {
     snoozes = observed.snoozes
     val grantDue = grantBefore != null && grantNow != null && (grantNow.isSpent || grantNow.isWorthPersistingOver(grantBefore))
     if (!grantDue && !observed.changed) return
-    for (spent in observed.spent) Log.i(TAG, "snooze spent target=${spent.token} consumed=${spent.consumedSeconds} s ($reason)")
+    for (spent in observed.spent) Log.i(TAG, "snooze spent target=${LogNames.app(context, spent.token)} consumed=${spent.consumedSeconds} s ($reason)")
     if (grantNow?.isSpent == true) Log.i(TAG, "unlock spent: budget=${grantNow.budgetSeconds} s consumed=${grantNow.consumedSeconds} s ($reason)")
     persistMeters(reason, observed)
     postWarnings(grantWarned, snoozesWarned)
@@ -1150,7 +1150,7 @@ internal class EngineLoop(private val context: Context) {
       }
       if (staleSnoozes.isNotEmpty()) {
         val live = ShieldSnoozes.read(document).filter { stored -> staleSnoozes.none { it.id == stored.id } }
-        Log.i(TAG, "snoozes expired ($reason): ${staleSnoozes.map { it.token }}")
+        Log.i(TAG, "snoozes expired ($reason): ${LogNames.apps(context, staleSnoozes.map { it.token })}")
         ShieldSnoozes.write(document, live)
       }
       readUnlockState(document)
@@ -1164,7 +1164,7 @@ internal class EngineLoop(private val context: Context) {
    * shield recorded under the current composition in between is kept.
    */
   private fun dropLifts(reason: String) {
-    Log.i(TAG, "lifts dropped ($reason): ${lifts.apps}")
+    Log.i(TAG, "lifts dropped ($reason): ${LogNames.apps(context, lifts.apps)}")
     store.update { document ->
       if (ShieldLifts.read(document).under(sources).isEmpty()) ShieldLifts.write(document, ShieldLifts.NONE)
       readUnlockState(document)
@@ -1186,10 +1186,10 @@ internal class EngineLoop(private val context: Context) {
       resumed -> {
         // A pane beside the shield (a tablet or desktop layout the shield
         // could not take over): Home ends the layout, the app is stopped.
-        Log.i(TAG, "follow-up target=$target still resumed beside the shield (multi-window); sending Home")
+        Log.i(TAG, "follow-up target=${LogNames.app(context, target)} still resumed beside the shield (multi-window); sending Home")
         goHome()
       }
-      !visible -> Log.i(TAG, "follow-up target=$target covered")
+      !visible -> Log.i(TAG, "follow-up target=${LogNames.app(context, target)} covered")
       !confirmed -> {
         // Paused but not stopped can also be a stop event still in flight:
         // confirm before evicting, so an allowed app's own PiP window is
@@ -1199,11 +1199,11 @@ internal class EngineLoop(private val context: Context) {
       else -> {
         val count = evicted[target] ?: 0
         if (count >= MAX_EVICTIONS) {
-          Log.w(TAG, "follow-up target=$target still in picture-in-picture after $count evictions; giving up until its next resume")
+          Log.w(TAG, "follow-up target=${LogNames.app(context, target)} still in picture-in-picture after $count evictions; giving up until its next resume")
           return
         }
         evicted[target] = count + 1
-        Log.i(TAG, "follow-up target=$target paused but visible: picture-in-picture; evicting (${count + 1}/$MAX_EVICTIONS)")
+        Log.i(TAG, "follow-up target=${LogNames.app(context, target)} paused but visible: picture-in-picture; evicting (${count + 1}/$MAX_EVICTIONS)")
         evictingUntil = SystemClock.uptimeMillis() + EVICT_MS
         PipEvictorActivity.launch(context, target)
       }

@@ -49,7 +49,7 @@ class PipEvictorActivity : Activity() {
       Log.w(EngineController.TAG, "pip-evict enter failed: ${e.javaClass.simpleName}: ${e.message}")
       false
     }
-    Log.i(EngineController.TAG, "pip-evict target=$target requested=$ok at=${System.currentTimeMillis()}")
+    Log.i(EngineController.TAG, "pip-evict target=${LogNames.app(this, target)} requested=$ok at=${System.currentTimeMillis()}")
     if (!ok) finishAndRemoveTask()
     // Belt and braces: never linger if the mode change never comes.
     window.decorView.postDelayed({ if (!isFinishing) finishAndRemoveTask() }, 1_500)
@@ -59,7 +59,7 @@ class PipEvictorActivity : Activity() {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     if (isInPictureInPictureMode) {
       entered = true
-      Log.i(EngineController.TAG, "pip-evict target=$target pinned; finishing at=${System.currentTimeMillis()}")
+      Log.i(EngineController.TAG, "pip-evict target=${LogNames.app(this, target)} pinned; finishing at=${System.currentTimeMillis()}")
       finishAndRemoveTask()
     }
   }

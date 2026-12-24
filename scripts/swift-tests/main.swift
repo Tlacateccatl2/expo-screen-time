@@ -1432,5 +1432,19 @@ if let fixture = try? String(contentsOfFile: fixturePath, encoding: .utf8) {
     check(false, "fixture not found at \(fixturePath) (run from the repo root)")
 }
 
+section("ReportPeakHour")
+do {
+    func hourly(_ pairs: [Int: TimeInterval]) -> [TimeInterval] { (0..<24).map { pairs[$0] ?? 0 } }
+    check(ReportPeakHour.hour(of: hourly([9: 600, 21: 1800])) == 21, "the hour with the most activity")
+    check(ReportPeakHour.hour(of: hourly([9: 1800, 21: 1800])) == 9, "a tie goes to the earlier hour")
+    check(ReportPeakHour.hour(of: hourly([9: 299])) == nil, "under five minutes in all names no hour")
+    check(ReportPeakHour.hour(of: hourly([9: 150, 21: 150])) == 9, "five minutes in all, over two hours, names one")
+    check(ReportPeakHour.hour(of: []) == nil, "no buckets, no hour")
+    let german = Locale(identifier: "de_DE")
+    check(ReportPeakHour.text(of: hourly([21: 1800]), locale: german) == "21:00–22:00", "a range in the locale's clock")
+    check(ReportPeakHour.text(of: hourly([23: 1800]), locale: german) == "23:00–00:00", "the last hour ends at midnight")
+    check(ReportPeakHour.text(of: hourly([:]), locale: german) == "—", "a dash without a strongest hour")
+}
+
 print("\n\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

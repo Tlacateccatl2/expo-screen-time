@@ -473,6 +473,7 @@ class ExpoScreenTimeModule : Module() {
       Prop("filterSegment") { view: ExpoScreenTimeReportView, filterSegment: String? -> view.filterSegment = filterSegment }
       Prop("filterDate") { view: ExpoScreenTimeReportView, filterDate: Double? -> view.filterDate = filterDate }
       Prop("templateHash") { view: ExpoScreenTimeReportView, templateHash: String? -> view.templateHash = templateHash }
+      Prop("selectionId") { view: ExpoScreenTimeReportView, selectionId: String? -> view.selectionId = selectionId }
       OnViewDidUpdateProps { view: ExpoScreenTimeReportView -> view.render() }
     }
 

@@ -108,10 +108,10 @@ class ShieldActivity : Activity() {
       onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { close("back") }
     }
     // One line per shield: where the time before the first frame goes (measured: 96 ms cold, 5 ms warm on a Galaxy A54).
-    Log.i(EngineController.TAG, "shield-created target=$target totalMs=${SystemClock.uptimeMillis() - started} preCreateMs=${started - constructedAt} superMs=$superMs contentMs=$contentMs $phases")
+    Log.i(EngineController.TAG, "shield-created target=${LogNames.app(this, target)} totalMs=${SystemClock.uptimeMillis() - started} preCreateMs=${started - constructedAt} superMs=$superMs contentMs=$contentMs $phases")
     root.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
       override fun onDraw() {
-        Log.i(EngineController.TAG, "shield-drawn target=$target at=${System.currentTimeMillis()}")
+        Log.i(EngineController.TAG, "shield-drawn target=${LogNames.app(this@ShieldActivity, target)} at=${System.currentTimeMillis()}")
         root.post { root.viewTreeObserver.removeOnDrawListener(this) }
       }
     })
@@ -131,7 +131,7 @@ class ShieldActivity : Activity() {
     super.onResume()
     current = WeakReference(this)
     showing = target
-    Log.i(EngineController.TAG, "shield-resumed target=$target at=${System.currentTimeMillis()} multiWindow=${isInMultiWindowMode}")
+    Log.i(EngineController.TAG, "shield-resumed target=${LogNames.app(this, target)} at=${System.currentTimeMillis()} multiWindow=${isInMultiWindowMode}")
     shownListener?.invoke(target)
   }
 
@@ -225,10 +225,10 @@ class ShieldActivity : Activity() {
     } catch (e: Exception) {
       // A document that cannot be written right now: the press is lost, the
       // shield behaves like the default. Never a crash in front of the user.
-      Log.w(EngineController.TAG, "shield-press target=$target button=$button failed: ${e.javaClass.simpleName}: ${e.message}")
+      Log.w(EngineController.TAG, "shield-press target=${LogNames.app(this, target)} button=$button failed: ${e.javaClass.simpleName}: ${e.message}")
       ShieldAction.Close
     }
-    Log.i(EngineController.TAG, "shield-press target=$target button=$button owner=$owner action=$action")
+    Log.i(EngineController.TAG, "shield-press target=${LogNames.app(this, target)} button=$button owner=$owner action=$action")
     when (action) {
       ShieldAction.Close -> close(button)
       ShieldAction.Defer -> Unit
@@ -289,7 +289,7 @@ class ShieldActivity : Activity() {
    */
   private fun lifted(route: String) {
     refreshListener?.invoke("shield:$route") ?: EngineController.sync(this, "shield:$route")
-    Log.i(EngineController.TAG, "shield-lifted target=$target route=$route")
+    Log.i(EngineController.TAG, "shield-lifted target=${LogNames.app(this, target)} route=$route")
     finishAndRemoveTask()
   }
 
@@ -302,7 +302,7 @@ class ShieldActivity : Activity() {
     }
     try {
       startActivity(launch)
-      Log.i(EngineController.TAG, "shield-open-app target=$target")
+      Log.i(EngineController.TAG, "shield-open-app target=${LogNames.app(this, target)}")
       finishAndRemoveTask()
     } catch (e: Exception) {
       Log.w(EngineController.TAG, "host app launch failed: ${e.javaClass.simpleName}: ${e.message}")
@@ -312,7 +312,7 @@ class ShieldActivity : Activity() {
 
   /** Home first, then finish: the blocked app underneath must not resume. */
   private fun close(route: String) {
-    Log.i(EngineController.TAG, "shield-close target=$target route=$route")
+    Log.i(EngineController.TAG, "shield-close target=${LogNames.app(this, target)} route=$route")
     try {
       startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
     } catch (e: Exception) {
@@ -359,9 +359,9 @@ class ShieldActivity : Activity() {
         .putExtra(EXTRA_RESTRICTION, restriction?.name)
       try {
         context.startActivity(intent)
-        Log.i(EngineController.TAG, "shield-launch target=$target at=${System.currentTimeMillis()}")
+        Log.i(EngineController.TAG, "shield-launch target=${LogNames.app(context, target)} at=${System.currentTimeMillis()}")
       } catch (e: Exception) {
-        Log.w(EngineController.TAG, "shield-launch failed target=$target: ${e.javaClass.simpleName}: ${e.message}")
+        Log.w(EngineController.TAG, "shield-launch failed target=${LogNames.app(context, target)}: ${e.javaClass.simpleName}: ${e.message}")
         StateStore(context).recordEngineFailure("shield:${e.javaClass.simpleName}", e.message)
       }
     }
@@ -371,7 +371,7 @@ class ShieldActivity : Activity() {
       val activity = current?.get() ?: return
       activity.runOnUiThread {
         if (!activity.isFinishing) {
-          Log.i(EngineController.TAG, "shield-dismissed target=${activity.target}")
+          Log.i(EngineController.TAG, "shield-dismissed target=${LogNames.app(activity, activity.target)}")
           activity.finishAndRemoveTask()
         }
       }

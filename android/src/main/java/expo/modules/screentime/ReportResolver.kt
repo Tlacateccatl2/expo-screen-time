@@ -127,7 +127,8 @@ internal object ReportProps {
  * - **Bindings** (`resolvedText`, `boundValue`): `totalDuration`,
  *   `longestActivity` and `appDuration` are durations (formatted with the
  *   node's `durationStyle`); `pickups` and `appCount` are counts;
- *   `firstPickup` is a short time or "—"; `appName` and `rank` are the
+ *   `firstPickup` is a short time or "—"; `peakHour` is the strongest hour
+ *   as a range ("9:00 PM–10:00 PM") or "—"; `appName` and `rank` are the
  *   item's. An unknown binding renders "" as text and `totalDuration` as a
  *   number (the iOS `default` branches). `format: "percent"` renders any
  *   binding as `round(min(value / goal, 1) * 100)%`.
@@ -222,6 +223,7 @@ internal class ReportResolver(
           "longestActivity" -> duration(data.longestActivityMs, props)
           "appCount" -> data.appCount.toString()
           "firstPickup" -> data.firstPickupMs?.let(text::time) ?: ReportText.NO_PICKUP
+          "peakHour" -> data.peakHour?.let { "${text.hour(it)}\u2013${text.hour(it + 1)}" } ?: ReportText.NO_PICKUP
           "appDuration" -> duration(item?.durationMs ?: 0L, props)
           "appName" -> item?.name ?: ""
           "rank" -> (item?.rank ?: 0).toString()

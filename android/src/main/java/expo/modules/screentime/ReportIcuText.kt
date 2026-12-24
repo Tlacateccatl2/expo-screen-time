@@ -41,7 +41,12 @@ internal class ReportIcuText(private val context: Context, private val locale: L
     }
   }
 
-  override fun time(epochMs: Long): String {
+  override fun time(epochMs: Long): String = time(epochMs, zone)
+
+  // Read in UTC: an hour of the day is no instant, so no daylight-saving day can move it.
+  override fun hour(hourOfDay: Int): String = time(hourOfDay % 24 * 3_600_000L, TimeZone.getTimeZone("UTC"))
+
+  private fun time(epochMs: Long, zone: TimeZone): String {
     val format = android.text.format.DateFormat.getTimeFormat(context)
     format.timeZone = zone
     return format.format(Date(epochMs))

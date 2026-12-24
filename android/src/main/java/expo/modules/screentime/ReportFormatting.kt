@@ -59,6 +59,9 @@ internal interface ReportText {
   /** The time of day of `epochMs`, as `.short` renders it ("9:41 AM" in en-US, "09:41" in fr-FR). */
   fun time(epochMs: Long): String
 
+  /** An hour of the day (0–23, 24 is midnight again) as [time] renders it, in no time zone: "9:00 PM". */
+  fun hour(hourOfDay: Int): String
+
   companion object {
     /** What `firstPickup` renders when there was none (`CustomTemplateReport.swift`: `value = "—"`). */
     const val NO_PICKUP = "\u2014"
@@ -103,4 +106,6 @@ internal class ReportEnglishText(private val zone: TimeZone) : ReportText {
     val minute = calendar.get(Calendar.MINUTE)
     return "$hour12:${minute.toString().padStart(2, '0')}\u202F${if (hour24 < 12) "AM" else "PM"}"
   }
+
+  override fun hour(hourOfDay: Int): String = ReportEnglishText(TimeZone.getTimeZone("UTC")).time(hourOfDay % 24 * 3_600_000L)
 }

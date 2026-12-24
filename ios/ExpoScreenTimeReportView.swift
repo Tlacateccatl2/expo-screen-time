@@ -15,6 +15,8 @@ class ReportViewModel: ObservableObject {
     /// Hash of the active report template. Applied as the SwiftUI view identity
     /// so a template change forces the extension to re-read the App Group.
     @Published var templateHash: String = ""
+    /// The stored selection the report is of; nil is everything.
+    @Published var selectionId: String?
 }
 
 // MARK: - SwiftUI Container
@@ -29,22 +31,31 @@ struct ReportContainerView: View {
         let context = DeviceActivityReport.Context(rawValue: "CustomTemplate")
         let filter = Self.createFilter(
             segment: model.filterSegment,
-            date: model.filterDate
+            date: model.filterDate,
+            selectionId: model.selectionId
         )
 
-        DeviceActivityReport(context, filter: filter)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Display-only: gestures over the report are captured by the
-            // extension process (Apple-confirmed cross-process limitation) —
-            // disable interactivity through every channel SwiftUI offers, so
-            // the surrounding RN ScrollView keeps the pan whenever possible.
-            .allowsHitTesting(false)
-            .disabled(true)
-            // Recreate (→ re-invoke the extension) when the template changes.
-            .id(model.templateHash)
+        if let filter {
+            DeviceActivityReport(context, filter: filter)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Display-only: gestures over the report are captured by the
+                // extension process (Apple-confirmed cross-process limitation) —
+                // disable interactivity through every channel SwiftUI offers, so
+                // the surrounding RN ScrollView keeps the pan whenever possible.
+                .allowsHitTesting(false)
+                .disabled(true)
+                // Recreate (→ re-invoke the extension) when the template or the selection changes.
+                .id("\(model.templateHash)|\(model.selectionId ?? "")")
+        } else {
+            // A selection with nothing in it has no activity to report.
+            Color.clear
+        }
     }
 
-    static func createFilter(segment: String, date: Date) -> DeviceActivityFilter {
+    /// Nil when `selectionId` names a selection that is missing or empty.
+    /// Apple reads empty token sets as "every app", so an empty selection must
+    /// never reach the filter: it would show the whole total under its name.
+    static func createFilter(segment: String, date: Date, selectionId: String? = nil) -> DeviceActivityFilter? {
         let calendar = Calendar.current
 
         // Determine the date interval based on segment
@@ -65,7 +76,15 @@ struct ReportContainerView: View {
         }
 
         // Templates bind hourly buckets — always use hourly segments.
-        return DeviceActivityFilter(segment: .hourly(during: interval))
+        var filter = DeviceActivityFilter(segment: .hourly(during: interval))
+        guard let selectionId else { return filter }
+        guard let selection = SelectionStore.shared.get(selectionId) else { return nil }
+        let tokens = selection.applicationTokens.count + selection.categoryTokens.count + selection.webDomainTokens.count
+        guard tokens > 0 else { return nil }
+        filter.applications = selection.applicationTokens
+        filter.categories = selection.categoryTokens
+        filter.webDomains = selection.webDomainTokens
+        return filter
     }
 }
 
@@ -251,6 +270,11 @@ class ExpoScreenTimeReportView: ExpoView {
         viewModel.templateHash = hash ?? ""
         // A hash change recreates the DeviceActivityReport (new .id) — the new
         // remote content attaches asynchronously; sweep it too.
+        scheduleNeuterSweeps()
+    }
+
+    func setSelectionId(_ selectionId: String?) {
+        viewModel.selectionId = selectionId
         scheduleNeuterSweeps()
     }
 

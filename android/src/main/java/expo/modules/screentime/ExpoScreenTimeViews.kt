@@ -1,7 +1,6 @@
 package expo.modules.screentime
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -29,7 +28,7 @@ import java.util.concurrent.Executors
  * values stay native either way: JS authored the layout, nothing comes back.
  *
  * Renders when it is attached, when a prop changes (`filterSegment`,
- * `filterDate`, `templateHash`), when the template slot changes and when
+ * `filterDate`, `templateHash`, `selectionId`), when the template slot changes and when
  * the light/dark mode changes; the aggregation runs on one background
  * thread shared by every report, the views are built on the main thread,
  * and a result for props that changed since is dropped. Like iOS, the view
@@ -44,13 +43,14 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
   var filterSegment: String? = null
   var filterDate: Double? = null
   var templateHash: String? = null
+  /** The stored selection whose apps the report is of; null is every app. */
+  var selectionId: String? = null
 
   private var palette = ReportPalette.of(context)
   private val main = Handler(Looper.getMainLooper())
   @Volatile
   private var generation = 0
   private val onTemplateChanged: () -> Unit = { render() }
-  private val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
   /** Built on the render thread, once per view (the PackageManager caches live in it). */
   private val source by lazy { ReportUsageSource(context) }
@@ -94,11 +94,12 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
     val json = ReportTemplateChannel.json
     val segment = filterSegment ?: ReportWindow.DAILY
     val dateMs = filterDate?.toLong() ?: System.currentTimeMillis()
+    val selection = selectionId
     io.execute {
       // Superseded before it started (a prop batch and a template write land together): skip the aggregation.
       if (ticket != generation) return@execute
       val rendered = try {
-        compute(json, segment, dateMs)
+        compute(json, segment, dateMs, selection)
       } catch (e: Exception) {
         Log.w(TAG, "usage report not rendered", e)
         Rendered(null, emptyMap(), null)
@@ -110,14 +111,14 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
     }
   }
 
-  private fun compute(json: String?, segment: String, dateMs: Long): Rendered {
+  private fun compute(json: String?, segment: String, dateMs: Long, selectionId: String?): Rendered {
     val template = ReportTemplate.parse(json) ?: return Rendered(null, emptyMap(), null)
     val now = System.currentTimeMillis()
     val zone = TimeZone.getDefault()
     val locale = Locale.getDefault(Locale.Category.FORMAT)
     val window = ReportWindow.of(segment, dateMs, zone, locale, now)
-    val data = source.load(window, now)
-    if (debuggable) Log.d(TAG, describe(window, data))
+    val data = source.load(window, now, selectionId)
+    if (LogNames.shown(context)) Log.d(TAG, describe(window, data))
     val root = ReportResolver(data, ReportIcuText(context, locale, zone), source.labels).resolve(template)
     // The icons the resolved tree shows (the lists' rows, `limit` applied), decoded here, off the main thread.
     val icons = LinkedHashMap<String, Drawable?>()

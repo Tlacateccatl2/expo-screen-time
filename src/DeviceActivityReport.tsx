@@ -32,6 +32,15 @@ export interface DeviceActivityReportProps {
   /** Date to filter by (defaults to today, captured when the view mounts) */
   filterDate?: Date;
 
+  /**
+   * Report on the apps of one stored selection only (the id given to the
+   * picker or `saveSelection`), instead of every app. A selection that is
+   * missing or empty reports nothing: zeros on Android, an empty view on iOS,
+   * never the total of every app. Read when the report renders: remount (a
+   * new `key`) after the selection's content changes.
+   */
+  selectionId?: string;
+
   /** Container layout style */
   style?: StyleProp<ViewStyle>;
 
@@ -63,6 +72,7 @@ interface NativeReportViewProps {
   /** Hash of the active template — changes force the native side to re-read
    * it (the SwiftUI view identity on iOS, a render on Android). */
   templateHash?: string;
+  selectionId?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -110,6 +120,7 @@ function usageReportsSupported(): boolean {
 export function DeviceActivityReport({
   filterSegment = "daily",
   filterDate,
+  selectionId,
   style,
   children,
 }: DeviceActivityReportProps) {
@@ -172,6 +183,7 @@ export function DeviceActivityReport({
     <NativeReportView
       filterSegment={filterSegment}
       filterDate={dateTimestamp}
+      selectionId={selectionId}
       templateHash={
         templateJson != null ? hashTemplate(templateJson) : undefined
       }
