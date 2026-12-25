@@ -3,7 +3,7 @@
 #
 # ManagedSettings tokens cannot be built outside the OS and FamilyControls
 # does not run in the simulator, so the block-composition, precedence,
-# weekday, registration, shield-interaction, permission-step, shield-text-colour, web-filter and report peak-hour rules live in Foundation-only types and are tested
+# weekday, registration, shield-interaction, permission-step, shield-text-colour, web-filter, threshold-notice, report peak-hour and report comparison rules live in Foundation-only types and are tested
 # here with plain `swiftc` on macOS; the cross-process mutex (BlockStateLock)
 # is exercised by threads in-process and by two concurrent processes. Also
 # asserts that every per-target copy of those files is byte-identical to the
@@ -34,6 +34,7 @@ for target in DeviceActivityMonitorExtension ShieldActionExtension ShieldConfigu
 done
 check_copy ios/DailySchedule.swift targets/DeviceActivityMonitorExtension/DailySchedule.swift
 check_copy ios/ActivityRegistration.swift targets/DeviceActivityMonitorExtension/ActivityRegistration.swift
+check_copy ios/ThresholdNotice.swift targets/DeviceActivityMonitorExtension/ThresholdNotice.swift
 check_copy ios/ShieldTextColors.swift targets/ShieldConfigurationExtension/ShieldTextColors.swift
 # The extension copies of SelectionStore are the CRUD subset of ios/SelectionStore.swift.
 check_copy targets/DeviceActivityMonitorExtension/SelectionStore.swift targets/ShieldActionExtension/SelectionStore.swift
@@ -51,8 +52,10 @@ swiftc -O \
   ios/ShieldInteractionQueue.swift \
   ios/PermissionSteps.swift \
   ios/ShieldTextColors.swift \
+  ios/ThresholdNotice.swift \
   ios/WebFilterRule.swift \
   targets/DeviceActivityReportExtension/ReportPeakHour.swift \
+  targets/DeviceActivityReportExtension/ReportAppChanges.swift \
   scripts/swift-tests/main.swift \
   -o "$out/swift-tests"
 "$out/swift-tests" || status=1

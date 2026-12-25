@@ -5,7 +5,7 @@ import android.os.Looper
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * The Android counterpart of the App Group template slot
+ * The Android counterpart of an App Group template slot
  * (`expo_st_report_template`): the one serialized template the mounted
  * `<DeviceActivityReport>` views render. On iOS the slot has to be a file,
  * because the extension is another process; here the module and the views
@@ -19,13 +19,13 @@ import java.util.concurrent.CopyOnWriteArraySet
  * the write, and a view mounted without children renders whatever the
  * imperative API put here, as the iOS view re-reads the App Group.
  */
-internal object ReportTemplateChannel {
+internal class ReportTemplateChannel private constructor() {
   @Volatile
   var json: String? = null
     private set
 
   private val listeners = CopyOnWriteArraySet<() -> Unit>()
-  private val main = Handler(Looper.getMainLooper())
+  private val main by lazy { Handler(Looper.getMainLooper()) }
 
   fun set(json: String?) {
     this.json = json
@@ -38,5 +38,13 @@ internal object ReportTemplateChannel {
 
   fun removeListener(listener: () -> Unit) {
     listeners.remove(listener)
+  }
+
+  companion object {
+    /** The slot of the reports of one period. */
+    val report = ReportTemplateChannel()
+
+    /** The slot of the comparisons (`compareDays`), so neither kind draws the other's layout. */
+    val comparison = ReportTemplateChannel()
   }
 }

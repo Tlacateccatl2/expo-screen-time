@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0-adoxa.5 (2026-12-24)
+
+Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm. Everything new is off until the app asks for it.
+
+### Features
+
+* `<DeviceActivityReport compareDays pending>` and `Report.AppChanges`: the apps used less and more in the last full days than in as many before them, in a template slot of its own. With the `appDelta` binding, a `pattern` for `Report.Text` and the `usageComparison` capability ([#8](https://github.com/Tlacateccatl2/expo-screen-time/pull/8))
+* `recordUsageHistory()`, `getUsageHistoryStatus(compareDays)` and `clearUsageHistory()` (Android): the last 14 finished days of use per app, which the system itself forgets, in a file private to the app. With the `usageHistory` capability ([#8](https://github.com/Tlacateccatl2/expo-screen-time/pull/8))
+* `notice` on a threshold event: one notification, in the app's words, when the threshold is reached, never beside the block it announces. With the `thresholdNotice` capability ([#8](https://github.com/Tlacateccatl2/expo-screen-time/pull/8))
+
 ## 0.4.0-adoxa.4 (2026-12-23)
 
 Fork build for Adoxa (Tlacateccatl2/expo-screen-time), not published to npm. Everything new is off until the app asks for it.

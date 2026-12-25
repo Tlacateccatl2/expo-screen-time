@@ -9,6 +9,7 @@ import {
   ITEM_ONLY_BINDINGS,
   ITEM_ONLY_TYPES,
   ITEM_SCOPE_TYPES,
+  SINGLE_PERIOD_TYPES,
 } from "./ReportComponents";
 
 // ============================================================================
@@ -30,7 +31,14 @@ export type ReportTemplateNode = {
 export type ReportTemplate = {
   version: 1;
   root: ReportTemplateNode;
+  /** A comparison: the last `compareDays` full days against as many before them. */
+  compareDays?: number;
+  /** A comparison: drawn in place of `root` while the device lacks some of those days. */
+  pending?: ReportTemplateNode;
 };
+
+/** The longest comparison: the Android history keeps twice as many days. */
+export const MAX_COMPARE_DAYS = 7;
 
 const MAX_DEPTH = 32;
 
@@ -48,6 +56,7 @@ const SUPPORTED = [
   "Gauge",
   "TopApps",
   "Categories",
+  "AppChanges",
   "AppIcon",
   "AppTitle",
 ];
@@ -66,7 +75,42 @@ class TemplateError extends Error {
  * outside `Report.Text`, item-scope components at root scope…).
  */
 export function serializeTemplate(element: ReactElement): ReportTemplate {
-  const roots = serializeNode(element, { depth: 0, inItemScope: false });
+  return { version: 1, root: serializeRoot(element, false) };
+}
+
+/**
+ * The same for a comparison (`<DeviceActivityReport compareDays>`), whose only
+ * source of data is `Report.AppChanges`; `pending` is what to draw while the
+ * device does not have every day of it.
+ */
+export function serializeComparison(
+  element: ReactElement,
+  compareDays: number,
+  pending?: ReactElement,
+): ReportTemplate {
+  if (
+    !Number.isInteger(compareDays) ||
+    compareDays < 1 ||
+    compareDays > MAX_COMPARE_DAYS
+  ) {
+    throw new TemplateError(
+      `compareDays must be a whole number from 1 to ${MAX_COMPARE_DAYS} (got ${String(compareDays)}).`,
+    );
+  }
+  const template: ReportTemplate = {
+    version: 1,
+    root: serializeRoot(element, true),
+    compareDays,
+  };
+  if (pending !== undefined) template.pending = serializeRoot(pending, true);
+  return template;
+}
+
+function serializeRoot(
+  element: ReactElement,
+  comparison: boolean,
+): ReportTemplateNode {
+  const roots = serializeNode(element, { depth: 0, item: null, comparison });
   const root = roots[0];
   if (roots.length !== 1 || root === undefined) {
     throw new TemplateError(
@@ -74,10 +118,16 @@ export function serializeTemplate(element: ReactElement): ReportTemplate {
         `Wrap siblings in a <Report.VStack> or <Report.HStack>.`,
     );
   }
-  return { version: 1, root };
+  return root;
 }
 
-type Scope = { depth: number; inItemScope: boolean };
+type Scope = {
+  depth: number;
+  /** The list the node is an item of, if any. */
+  item: string | null;
+  /** Whether the template is a comparison's. */
+  comparison: boolean;
+};
 
 /** A node can serialize to zero (skipped), one, or several (fragment) nodes. */
 function serializeNode(node: ReactNode, scope: Scope): ReportTemplateNode[] {
@@ -190,10 +240,21 @@ function serializeMarker(
   props: Record<string, unknown>,
   scope: Scope,
 ): ReportTemplateNode {
-  if (ITEM_ONLY_TYPES.has(type) && !scope.inItemScope) {
+  if (ITEM_ONLY_TYPES.has(type) && scope.item === null) {
     throw new TemplateError(
-      `<Report.${type}> is only valid inside <Report.TopApps> or ` +
-        `<Report.Categories> (it binds to the current item).`,
+      `<Report.${type}> is only valid inside <Report.TopApps>, ` +
+        `<Report.Categories> or <Report.AppChanges> (it binds to the current item).`,
+    );
+  }
+  if (type === "AppChanges" && !scope.comparison) {
+    throw new TemplateError(
+      `<Report.AppChanges> compares two periods: give the <DeviceActivityReport> a \`compareDays\`.`,
+    );
+  }
+  if (scope.comparison && SINGLE_PERIOD_TYPES.has(type)) {
+    throw new TemplateError(
+      `<Report.${type}> reads one period, which a report with \`compareDays\` does not have. ` +
+        `Use <Report.AppChanges>, or a second <DeviceActivityReport>.`,
     );
   }
 
@@ -224,6 +285,15 @@ function serializeMarker(
         `<Report.Text> can't combine \`bind\` with static text — use one or the other.`,
       );
     }
+    const { pattern } = serializedProps;
+    if (
+      pattern !== undefined &&
+      !(hasBind && typeof pattern === "string" && pattern.includes("{value}"))
+    ) {
+      throw new TemplateError(
+        `\`pattern\` on <Report.Text> needs a \`bind\` and a "{value}" to put it in.`,
+      );
+    }
   }
 
   // Item-scope bindings (appDuration, appName…) can't be used at root scope —
@@ -231,11 +301,27 @@ function serializeMarker(
   if (
     typeof serializedProps.bind === "string" &&
     ITEM_ONLY_BINDINGS.has(serializedProps.bind) &&
-    !scope.inItemScope
+    scope.item === null
   ) {
     throw new TemplateError(
-      `bind="${serializedProps.bind}" is only valid inside <Report.TopApps> or ` +
-        `<Report.Categories> (it binds to the current item).`,
+      `bind="${serializedProps.bind}" is only valid inside <Report.TopApps>, ` +
+        `<Report.Categories> or <Report.AppChanges> (it binds to the current item).`,
+    );
+  }
+  if (serializedProps.bind === "appDelta" && scope.item !== "AppChanges") {
+    throw new TemplateError(
+      `bind="appDelta" is only valid inside <Report.AppChanges> (it is a change between two periods).`,
+    );
+  }
+  // A comparison has no totals: a root binding would read as zero.
+  if (
+    scope.comparison &&
+    (type === "ProgressBar" || type === "Gauge" || serializedProps.bind !== undefined) &&
+    !ITEM_ONLY_BINDINGS.has(String(serializedProps.bind))
+  ) {
+    throw new TemplateError(
+      `<Report.${type}> binds one period's total, which a report with \`compareDays\` does not have. ` +
+        `Bind an item of <Report.AppChanges> instead.`,
     );
   }
 
@@ -258,7 +344,8 @@ function serializeMarker(
     } else {
       const childScope: Scope = {
         depth: scope.depth + 1,
-        inItemScope: scope.inItemScope || ITEM_SCOPE_TYPES.has(type),
+        item: ITEM_SCOPE_TYPES.has(type) ? type : scope.item,
+        comparison: scope.comparison,
       };
       nodeChildren.push(...serializeNode(children as ReactNode, childScope));
     }

@@ -75,6 +75,11 @@ export const getMonitoredActivities: Module["getMonitoredActivities"] = forward(
 export const getMonitorEvents: Module["getMonitorEvents"] = forward("getMonitorEvents");
 export const clearMonitorEvents: Module["clearMonitorEvents"] = forward("clearMonitorEvents");
 
+// Usage history (the days a comparison report reads; Android)
+export const recordUsageHistory: Module["recordUsageHistory"] = forward("recordUsageHistory");
+export const getUsageHistoryStatus: Module["getUsageHistoryStatus"] = forward("getUsageHistoryStatus");
+export const clearUsageHistory: Module["clearUsageHistory"] = forward("clearUsageHistory");
+
 // Platform-specific
 export const getAppGroup: Module["getAppGroup"] = forward("getAppGroup");
 export const debugShieldConfig: Module["debugShieldConfig"] = forward("debugShieldConfig");

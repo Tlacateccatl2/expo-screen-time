@@ -12,6 +12,8 @@ internal data class ReportItem(
   val durationMs: Long,
   /** 1-based position in the list (`bind: "rank"`). */
   val rank: Int,
+  /** In `AppChanges`, how much the app's use changed (`bind: "appDelta"`), always positive. */
+  val deltaMs: Long = 0,
 )
 
 /** A chart entry: the iOS `(label, value)` pair, the value in minutes (`duration / 60`). */
@@ -30,7 +32,7 @@ internal sealed class ReportNode {
   abstract val props: Map<String, Any?>
 
   enum class StackKind { VSTACK, HSTACK, ZSTACK, GRID }
-  enum class ListKind { TOP_APPS, CATEGORIES }
+  enum class ListKind { TOP_APPS, CATEGORIES, APP_CHANGES }
 
   data class Stack(val kind: StackKind, override val props: Map<String, Any?>, val children: List<ReportNode>) : ReportNode()
   data class Spacer(override val props: Map<String, Any?>) : ReportNode()
@@ -137,7 +139,10 @@ internal object ReportProps {
  *   `AppTitle` "", `AppIcon` a placeholder; nothing fails.
  * - **Item scopes**: `TopApps` and `Categories` repeat their children per
  *   item, `limit` (default 5) items at most, `rank` from 1; no items and an
- *   `emptyText` renders the text.
+ *   `emptyText` renders the text. `AppChanges` does the same over the apps
+ *   whose use changed ([changes]) in its `direction`; without a comparison it
+ *   has no items.
+ * - **`pattern`** puts a bound value into a sentence, where it says `{value}`.
  * - **Charts**: `hourly` (24 entries labelled by hour index), `topApps` and
  *   `categories` (`maxItems`, default 6), values in minutes, with the mean.
  * - **ProgressBar / Gauge**: `min(value / goal, 1)`, 0 when `goal` is not
@@ -149,6 +154,8 @@ internal class ReportResolver(
   private val data: ReportData,
   private val text: ReportText,
   private val labels: ReportLabels = ReportLabels.PACKAGE_NAME,
+  /** The two periods of a report with `compareDays`; null in any other. */
+  private val changes: UsageComparison? = null,
 ) {
   fun resolve(template: ReportTemplate): ReportNode? = resolve(template.root, null)
 
@@ -171,6 +178,7 @@ internal class ReportResolver(
       }
       "TopApps" -> itemList(ReportNode.ListKind.TOP_APPS, node, appItems())
       "Categories" -> itemList(ReportNode.ListKind.CATEGORIES, node, categoryItems())
+      "AppChanges" -> itemList(ReportNode.ListKind.APP_CHANGES, node, changeItems(props))
       "AppIcon" -> ReportNode.AppIcon(item, props)
       "AppTitle" -> ReportNode.AppTitle(item?.name ?: "", props)
       else -> null
@@ -185,6 +193,21 @@ internal class ReportResolver(
 
   fun categoryItems(): List<ReportItem> = data.categories.mapIndexed { index, category ->
     ReportItem(null, category.name, category.name, category.durationMs, index + 1)
+  }
+
+  /** The apps of `direction` ("down" or "up"), by at least `minChange` seconds. An unknown direction has none. */
+  fun changeItems(props: Map<String, Any?>): List<ReportItem> {
+    val changes = changes ?: return emptyList()
+    val down = when (ReportProps.string(props, "direction")) {
+      "down" -> true
+      "up" -> false
+      else -> return emptyList()
+    }
+    val minChangeMs = ReportProps.double(props, "minChange")?.let { (it * 1000).toLong() } ?: UsageComparison.DEFAULT_MIN_CHANGE_MS
+    return changes.changes(down, minChangeMs).mapIndexed { index, app ->
+      val name = labels.labelOf(app.packageName) ?: changes.labels[app.packageName] ?: app.packageName
+      ReportItem(app.packageName, null, name, app.recentMs, index + 1, app.deltaMs)
+    }
   }
 
   private fun itemList(kind: ReportNode.ListKind, node: ReportTemplateNode, items: List<ReportItem>): ReportNode {
@@ -202,6 +225,7 @@ internal class ReportResolver(
     "longestActivity" -> data.longestActivityMs / 1000.0
     "appCount" -> data.appCount.toDouble()
     "appDuration" -> (item?.durationMs ?: 0L) / 1000.0
+    "appDelta" -> (item?.deltaMs ?: 0L) / 1000.0
     else -> data.totalDurationMs / 1000.0
   }
 
@@ -225,6 +249,7 @@ internal class ReportResolver(
           "firstPickup" -> data.firstPickupMs?.let(text::time) ?: ReportText.NO_PICKUP
           "peakHour" -> data.peakHour?.let { "${text.hour(it)}\u2013${text.hour(it + 1)}" } ?: ReportText.NO_PICKUP
           "appDuration" -> duration(item?.durationMs ?: 0L, props)
+          "appDelta" -> duration(item?.deltaMs ?: 0L, props)
           "appName" -> item?.name ?: ""
           "rank" -> (item?.rank ?: 0).toString()
           else -> ""
@@ -233,6 +258,7 @@ internal class ReportResolver(
     } else {
       ReportProps.string(props, "text") ?: ""
     }
+    if (bind != null) ReportProps.string(props, "pattern")?.let { value = it.replace("{value}", value) }
     if (ReportProps.bool(props, "uppercase") == true) value = value.uppercase()
     return value
   }

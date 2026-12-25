@@ -1,10 +1,7 @@
 package expo.modules.screentime
 
-import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.os.Build
 import android.util.Log
 
 /**
@@ -25,36 +22,8 @@ internal object UnlockWarningNotifier {
 
   /** Post [warning] under [tag], replacing any notice with that tag. */
   fun post(context: Context, tag: String, warning: UnlockWarning) {
-    try {
-      val manager = context.getSystemService(NotificationManager::class.java) ?: return
-      if (!manager.areNotificationsEnabled()) {
-        Log.i(TAG, "unlock warning not posted (${LogNames.app(context, tag)}): notifications are off for the app")
-        return
-      }
-      val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Notification.Builder(context, channel(context, manager, warning.channelId))
-      } else {
-        @Suppress("DEPRECATION")
-        Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL)
-      }
-      val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
-        PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-      }
-      val notification = builder
-        .setSmallIcon(R.drawable.expo_st_notice)
-        .setContentTitle(warning.title)
-        .setContentText(warning.body)
-        .setStyle(Notification.BigTextStyle().bigText(warning.body))
-        .setCategory(Notification.CATEGORY_REMINDER)
-        .setAutoCancel(true)
-        .setContentIntent(launch)
-        .build()
-      manager.notify(tag, UnlockWarning.NOTIFICATION_ID, notification)
-      Log.i(TAG, "unlock warning posted (${LogNames.app(context, tag)})")
-    } catch (e: Exception) {
-      // A SecurityException on a build that lost the permission, a channel
-      // the system refused: the unlock never depends on the notice.
-      Log.w(TAG, "unlock warning not posted (${LogNames.app(context, tag)}): ${e.javaClass.simpleName}: ${e.message}")
+    NoticePoster.post(context, tag, UnlockWarning.NOTIFICATION_ID, warning.title, warning.body, what = "unlock warning") { manager ->
+      NoticeChannels.resolve(context, manager, warning.channelId, UnlockWarning.DEFAULT_CHANNEL_ID, R.string.expo_st_unlock_warning_channel)
     }
   }
 
@@ -80,7 +49,4 @@ internal object UnlockWarningNotifier {
       Log.w(TAG, "unlock warnings not withdrawn: ${e.javaClass.simpleName}: ${e.message}")
     }
   }
-
-  private fun channel(context: Context, manager: NotificationManager, requested: String?): String =
-    NoticeChannels.resolve(context, manager, requested, UnlockWarning.DEFAULT_CHANNEL_ID, R.string.expo_st_unlock_warning_channel)
 }

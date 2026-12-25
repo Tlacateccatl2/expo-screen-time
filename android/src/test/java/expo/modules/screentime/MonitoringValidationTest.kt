@@ -154,4 +154,25 @@ class MonitoringValidationTest {
     }
     assertFalse(ActivityNames.isValidLogicalName("a${ActivityNames.GENERATION_SEPARATOR}1"))
   }
+
+  @Test
+  fun `a threshold's notice is kept, stored and read back, and refused when malformed`() {
+    fun event(notice: Any?) = mapOf("eventName" to "soon", "selectionId" to "APPS", "threshold" to 300.0, "notice" to notice)
+    fun notice(value: Any?) = MonitoringValidation.validate(config("events" to listOf(event(value))), selections, emptySet())
+
+    val validated = notice(mapOf("title" to "Almost", "body" to "Less than 5 minutes left", "androidChannelId" to "limits"))
+    assertEquals(ThresholdNotice("Almost", "Less than 5 minutes left", "limits"), validated.events.single().notice)
+    assertEquals(validated, MonitoringConfig.fromJson(JSONObject(validated.toJson().toString())))
+    assertEquals(null, notice(null).events.single().notice)
+    assertEquals("an empty channel is none", null, notice(mapOf("title" to "a", "body" to "b", "androidChannelId" to "")).events.single().notice!!.channelId)
+
+    for (bad in listOf("text", mapOf("title" to "Almost"), mapOf("title" to 1.0, "body" to "b"), mapOf("title" to "a", "body" to "b", "androidChannelId" to 3.0))) {
+      try {
+        notice(bad)
+        fail("$bad")
+      } catch (e: ScreenTimeException) {
+        assertEquals("INVALID_CONFIG", e.code)
+      }
+    }
+  }
 }

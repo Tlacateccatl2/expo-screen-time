@@ -603,7 +603,9 @@ internal class EngineLoop(private val context: Context) {
       if (result.recorded.isNotEmpty()) announce(result.recorded, reason)
       // Every request still unanswered: the ones this step armed, and the
       // ones a previous process left (answered after the seed, never before).
-      answerHistory(monitoring.pendingHistoryRequests(), reason)
+      val late = answerHistory(monitoring.pendingHistoryRequests(), reason)
+      // Together, so a day replayed after a restart never flashes a notice its block then takes down.
+      ThresholdNoticeNotifier.apply(context, result.notices + late)
       act(reason, now)
       return
     }
@@ -670,18 +672,23 @@ internal class EngineLoop(private val context: Context) {
     MonitoringController.announceEvents(context)
   }
 
-  /** Usage before an accumulator existed, measured from the stream and added once (`backfill`). */
-  private fun answerHistory(requests: List<HistoryRequest>, reason: String) {
-    if (requests.isEmpty()) return
+  /** Usage before an accumulator existed, measured from the stream and added once (`backfill`). Returns the notices it calls for. */
+  private fun answerHistory(requests: List<HistoryRequest>, reason: String): List<NoticeChange> {
+    if (requests.isEmpty()) return emptyList()
     val recorded = ArrayList<MonitorEvent>()
+    val notices = ArrayList<NoticeChange>()
     for (request in requests) {
       val events = readUsage(request.fromMs - LOOKBACK_MS, request.toMs)
       val result = monitoring.backfill(request, events, System.currentTimeMillis(), selections::get)
       monitoring = result.state
       recorded.addAll(result.recorded)
+      notices.addAll(result.notices)
       Log.i(TAG, "history ${request.activityName}/${request.eventName} [${request.fromMs}, ${request.toMs}) answered from ${events.size} events ($reason)")
     }
-    if (persist("history:$reason", force = true) && recorded.isNotEmpty()) announce(recorded, reason)
+    // Refused: the stored state is taken instead, and the next step answers it again.
+    if (!persist("history:$reason", force = true)) return emptyList()
+    if (recorded.isNotEmpty()) announce(recorded, reason)
+    return notices
   }
 
   /**

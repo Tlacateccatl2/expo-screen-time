@@ -9,6 +9,8 @@
     (its name in Settings › Notifications). The notice's own text is the caller's.
   -->
   <string name="expo_st_unlock_warning_channel">Unlock time</string>
+  <!-- The channel of a threshold event's `notice` when the app names none. The notice's own text is the caller's. -->
+  <string name="expo_st_threshold_notice_channel">Time limits</string>
   <!-- The channel of the `setEnforcementGapAlert` notice when the app names none. The notice's own text is the caller's. -->
   <string name="expo_st_enforcement_gap_channel">Protection stopped</string>
   <string name="expo_st_device_admin_explanation">Keeps the protection from being force-stopped or removed without turning it off here first.</string>

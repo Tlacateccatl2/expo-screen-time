@@ -23,8 +23,14 @@ export type ReportBinding =
   /** The hour of day with the most activity, as a range ("9:00 PM–10:00 PM"); "—" under five minutes in all. */
   | "peakHour";
 
-/** Item-scope binding keys (inside `Report.TopApps` / `Report.Categories`). */
-export type ReportItemBinding = "appDuration" | "appName" | "rank";
+/** Item-scope binding keys (inside `Report.TopApps` / `Report.Categories` / `Report.AppChanges`). */
+export type ReportItemBinding =
+  /** In `Report.AppChanges`, the use in the recent days. */
+  | "appDuration"
+  | "appName"
+  | "rank"
+  /** Inside `Report.AppChanges` only: how much the app's use changed, always positive (`direction` says which way). */
+  | "appDelta";
 
 /** Duration formatting presets (DateComponentsFormatter styles). */
 export type DurationStyle = "abbreviated" | "short" | "full";
@@ -90,6 +96,12 @@ export type ReportTextProps = {
   durationStyle?: DurationStyle;
   /** `percent` renders the binding as a percentage of `goal` (e.g. "42%"). */
   format?: "percent";
+  /**
+   * A sentence around the bound value, which replaces `{value}` in it
+   * (`"{value} less"`), so a translation can put the value where its language
+   * wants it. Only with `bind`.
+   */
+  pattern?: string;
   /** Goal for `format="percent"`, in the binding's unit (seconds/count). */
   goal?: number;
   size?: number;
@@ -164,6 +176,24 @@ export type ReportListProps = {
   /** Shown when there is no usage data yet. */
   emptyText?: string;
   /** Per-item template — rendered once per app/category in the sandbox. */
+  children?: ReactNode;
+};
+
+export type ReportAppChangesProps = {
+  /** `down`: the apps used less than in the days before. `up`: those used more. */
+  direction: "down" | "up";
+  /** The least change that lists an app, in seconds over the whole period (default 600). */
+  minChange?: number;
+  /** Max apps, the biggest change first (default 5, applied natively). */
+  limit?: number;
+  spacing?: number;
+  /** Shown when no app changed that much in this direction, aligned to the leading edge. */
+  emptyText?: string;
+  /** Size of `emptyText` in points (default 15). */
+  emptySize?: number;
+  /** Colour of `emptyText` (default: the platform's secondary label colour). */
+  emptyColor?: string;
+  /** Per-app template. `appDelta` is the change, `appDuration` the recent use. */
   children?: ReactNode;
 };
 
@@ -261,15 +291,28 @@ export const Report = {
   Gauge: createReportComponent<ReportGaugeProps>("Gauge"),
   TopApps: createReportComponent<ReportListProps>("TopApps"),
   Categories: createReportComponent<ReportListProps>("Categories"),
+  AppChanges: createReportComponent<ReportAppChangesProps>("AppChanges"),
   AppIcon: createReportComponent<ReportAppIconProps>("AppIcon"),
   AppTitle: createReportComponent<ReportAppTitleProps>("AppTitle"),
 } as const;
 
 /** Component types that introduce the per-item binding scope. */
-export const ITEM_SCOPE_TYPES = new Set(["TopApps", "Categories"]);
+export const ITEM_SCOPE_TYPES = new Set([
+  "TopApps",
+  "Categories",
+  "AppChanges",
+]);
 
 /** Component types only valid inside an item scope. */
 export const ITEM_ONLY_TYPES = new Set(["AppIcon", "AppTitle"]);
 
 /** Binding keys only valid inside an item scope. */
-export const ITEM_ONLY_BINDINGS = new Set(["appDuration", "appName", "rank"]);
+export const ITEM_ONLY_BINDINGS = new Set([
+  "appDuration",
+  "appName",
+  "rank",
+  "appDelta",
+]);
+
+/** What reads one period's usage: a comparison (`compareDays`) has none to give. */
+export const SINGLE_PERIOD_TYPES = new Set(["TopApps", "Categories", "Chart"]);

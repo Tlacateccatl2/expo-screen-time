@@ -84,6 +84,8 @@ import { DeviceActivityReport, Report } from 'expo-screen-time';
 | `filterSegment` | `'daily' \| 'weekly'` | `'daily'` | Time filter |
 | `filterDate` | `Date` | Today (at mount) | Date to show the report for |
 | `selectionId` | `string` | - | Report on the apps of this stored selection only; without it, every app. A missing or empty selection reports nothing (zeros on Android, an empty view on iOS). Remount after changing the selection |
+| `compareDays` | `number` | - | [Compare](./api/templates.mdx#comparisons) the last 1 to 7 full days with as many before them; `filterSegment`, `filterDate` and `selectionId` are then ignored |
+| `pending` | `Report.*` template | - | With `compareDays`: drawn while the device does not have every day of the comparison |
 | `style` | `StyleProp<ViewStyle>` | - | Container style — must be sized to fit the template (remote views can't auto-size) |
 
 ## Token Labels [#token-labels]

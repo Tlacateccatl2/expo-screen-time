@@ -40,44 +40,47 @@ internal class MonitoringController(
    * desire to run — is in the document before it is told to look.
    */
   fun start(config: Map<String, Any?>) {
-    val recorded = store.update { document ->
+    val result = store.update { document ->
       val intentBefore = gaps.intent(document)
       val state = MonitoringDocument.read(document)
       val validated = MonitoringValidation.validate(config, selections::get, state.activities.keys)
       val result = state.start(validated, System.currentTimeMillis(), TimeZone.getDefault(), selections::get)
       MonitoringDocument.write(document, result.state)
       gaps.syncDesired(document, intentBefore)
-      result.recorded
+      result
     }
     EngineController.sync(context, "monitoring:start")
-    if (recorded.isNotEmpty()) notifyListeners()
+    ThresholdNoticeNotifier.apply(context, result.notices)
+    if (result.recorded.isNotEmpty()) notifyListeners()
   }
 
   /** `stopMonitoring(activityName)`: the reserved-name rule first, then the end (recorded once if an interval was in progress). */
   fun stop(activityName: String) {
     MonitoringValidation.validateActivityName(activityName)
-    val recorded = store.update { document ->
+    val result = store.update { document ->
       val intentBefore = gaps.intent(document)
       val result = MonitoringDocument.read(document).stop(activityName, System.currentTimeMillis())
       MonitoringDocument.write(document, result.state)
       gaps.syncDesired(document, intentBefore)
-      result.recorded
+      result
     }
     EngineController.sync(context, "monitoring:stop")
-    if (recorded.isNotEmpty()) notifyListeners()
+    ThresholdNoticeNotifier.apply(context, result.notices)
+    if (result.recorded.isNotEmpty()) notifyListeners()
   }
 
   /** `stopAllMonitoring()`: every activity; the manual block stays, as on iOS. */
   fun stopAll() {
-    val recorded = store.update { document ->
+    val result = store.update { document ->
       val intentBefore = gaps.intent(document)
       val result = MonitoringDocument.read(document).stopAll(System.currentTimeMillis())
       MonitoringDocument.write(document, result.state)
       gaps.syncDesired(document, intentBefore)
-      result.recorded
+      result
     }
     EngineController.sync(context, "monitoring:stopAll")
-    if (recorded.isNotEmpty()) notifyListeners()
+    ThresholdNoticeNotifier.apply(context, result.notices)
+    if (result.recorded.isNotEmpty()) notifyListeners()
   }
 
   fun monitoredActivities(): List<String> = store.monitoring.monitoredActivities()

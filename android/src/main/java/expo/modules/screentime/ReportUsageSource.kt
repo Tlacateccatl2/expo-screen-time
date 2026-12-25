@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.Log
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * The Android half of the report data: what the iOS extension gets from
@@ -64,25 +66,38 @@ internal class ReportUsageSource(private val context: Context) {
       Log.i(TAG, "usage report without usage access: rendering zeros (request the usageAccess permission step)")
       return aggregator.result(nowMs)
     }
-    val end = minOf(window.endMs, nowMs)
-    val begin = window.startMs - ReportAggregator.LOOKBACK_MS
-    if (end > begin) {
-      try {
-        val events = query(usage, begin, end)
-        if (events != null) {
-          val event = UsageEvents.Event()
-          while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val kind = UsageEventKind.of(event.eventType)
-            if (kind != UsageEventKind.OTHER) aggregator.add(UsageEvent(event.timeStamp, event.packageName, kind, event.className))
-          }
-        }
-      } catch (e: Exception) {
-        // A failed binder call (never seen) renders what was read so far rather than nothing.
-        Log.w(TAG, "usage report: the event stream could not be read (${e.javaClass.simpleName}: ${e.message})")
-      }
-    }
+    // A failed binder call (never seen) renders what was read so far rather than nothing.
+    read(usage, window.startMs - ReportAggregator.LOOKBACK_MS, minOf(window.endMs, nowMs), aggregator::add)
     return aggregator.result(nowMs)
+  }
+
+  /** The use of each app on each of [days] (the [UsageHistory]); nothing when the stream could not be read to its end. */
+  fun days(days: List<UsageHistoryDay>, nowMs: Long): UsageHistory.Companion.Reading {
+    val nothing = UsageHistory.Companion.Reading(emptyMap(), emptySet())
+    val usage = usage ?: return nothing
+    val reader = UsageHistory.Reader(days, ReportAppFilter(launchers = SystemExemptions.launchers(context), hostPackage = context.packageName))
+    val begin = days.minOf { it.window.startMs } - UsageHistory.COVERAGE_MS
+    return if (read(usage, begin, nowMs, reader::add)) reader.result() else nothing
+  }
+
+  /** Feeds the stream of `[begin, end)` to [each], as it is read. False when the system failed on the way. */
+  private fun read(usage: UsageStatsManager, begin: Long, end: Long, each: (UsageEvent) -> Unit): Boolean {
+    if (end <= begin) return true
+    return try {
+      val events = query(usage, begin, end)
+      if (events != null) {
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+          events.getNextEvent(event)
+          val kind = UsageEventKind.of(event.eventType)
+          if (kind != UsageEventKind.OTHER) each(UsageEvent(event.timeStamp, event.packageName, kind, event.className))
+        }
+      }
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "usage report: the event stream could not be read (${LogNames.error(context, e)})")
+      false
+    }
   }
 
   /** The icon of an app with activity, decoded here so the renderer never touches PackageManager on the main thread. */
@@ -120,7 +135,10 @@ internal class ReportUsageSource(private val context: Context) {
     return ApplicationInfo.getCategoryTitle(context, info.category)?.toString()
   }
 
-  private companion object {
-    const val TAG = "ExpoScreenTime"
+  companion object {
+    private const val TAG = "ExpoScreenTime"
+
+    /** One thread for every report's aggregation and PackageManager reads, and for the [UsageHistoryStore]. */
+    val thread: ExecutorService = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "expo-screen-time-reports") }
   }
 }

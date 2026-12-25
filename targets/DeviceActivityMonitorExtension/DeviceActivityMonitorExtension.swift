@@ -73,6 +73,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         // module-internal: no monitoring config, no JS event, no block source.
         guard !Self.isMeter(activity) else { return }
 
+        var overdue: [String] = []
         lock.withLock {
             guard let registration = registration(for: activity) else { return }
             let activityName = registration.activityName
@@ -98,11 +99,16 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             if !alreadyStarted {
                 defaults.setActiveInterval(activityName: activityName, startedAt: now.timeIntervalSince1970 * 1000)
                 defaults.clearThresholdSelections(activityName: activityName)
+                // Left by an interval whose end was missed.
+                overdue = ThresholdNotice.identifiers(
+                    activityName: activityName, eventNames: defaults.takeNoticedThresholds(activityName: activityName)
+                )
                 saveEvent(activityName: activityName, eventType: "intervalDidStart")
             }
 
             applyStore(forActivity: activityName)
         }
+        UnlockWarningNotifications.remove(overdue)
     }
 
     /// Called when a scheduled interval ends (first device use after end time)
@@ -116,9 +122,13 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             return
         }
 
+        var over: [String] = []
         lock.withLock {
             guard let registration = registration(for: activity) else { return }
             let activityName = registration.activityName
+            over = ThresholdNotice.identifiers(
+                activityName: activityName, eventNames: defaults.takeNoticedThresholds(activityName: activityName)
+            )
 
             // Recorded only for an occurrence that started: not on unselected
             // weekdays, and not when `stopMonitoring` already recorded it.
@@ -133,6 +143,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             write(StoreShields(tokens: []), toStoreNamed: BlockStore.activity(activityName))
             defaults.pruneShieldOwners(ofActivity: activityName)
         }
+        UnlockWarningNotifications.remove(over)
     }
 
     // MARK: - Threshold Events
@@ -150,6 +161,9 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             return
         }
 
+        // Told after the lock is released: XPC calls.
+        var post: (notice: ThresholdNotice, identifier: String)?
+        var withdraw: [String] = []
         lock.withLock {
             guard let registration = registration(for: activity),
                   isSelectedOccurrence(registration.config) else {
@@ -159,6 +173,13 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
 
             // Record event
             saveEvent(activityName: activityName, eventType: "eventDidReachThreshold", eventName: eventName)
+
+            if let outcome = noticeOutcome(of: eventName, activityName: activityName, config: registration.config) {
+                if let notice = outcome.post {
+                    post = (notice: notice, identifier: ThresholdNotice.identifier(activityName: activityName, eventName: eventName))
+                }
+                withdraw = ThresholdNotice.identifiers(activityName: activityName, eventNames: outcome.withdraw)
+            }
 
             // `blockOnThreshold` shields the EVENT's selection until the interval
             // ends. It lives in this activity's store, so it goes away with the
@@ -175,6 +196,35 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             defaults.appendThresholdSelection(activityName: activityName, selectionId: selectionId)
             applyStore(forActivity: activityName)
         }
+        UnlockWarningNotifications.remove(withdraw)
+        if let post = post {
+            UnlockWarningNotifications.post(title: post.notice.title, body: post.notice.body, identifier: post.identifier)
+        }
+    }
+
+    /// What `eventName` reaching its threshold does to the activity's
+    /// notices (`ThresholdNotices`), its turn recorded. Call under the lock,
+    /// before the event's own block is recorded.
+    private func noticeOutcome(of eventName: String, activityName: String, config: [String: Any]) -> ThresholdNotices.Outcome? {
+        guard let events = config["events"] as? [[String: Any]],
+              let interval = defaults.getActiveInterval(activityName: activityName) else {
+            return nil
+        }
+        let now = Date()
+        let noticed = defaults.getNoticedThresholds(activityName: activityName, interval: interval)
+        let outcome = ThresholdNotices.reached(
+            eventName,
+            in: events,
+            noticed: noticed,
+            blocked: defaults.getThresholdSelectionIds(activityName: activityName),
+            // Use from before the registration counts, so the clock runs from
+            // the occurrence's start, not from the marker.
+            elapsedSeconds: Self.dailySchedule(of: config).map { now.timeIntervalSince($0.latestStart(at: now, calendar: calendar)) }
+        )
+        if outcome.noticed != noticed {
+            defaults.setNoticedThresholds(activityName: activityName, interval: interval, eventNames: outcome.noticed)
+        }
+        return outcome
     }
 
     // MARK: - Warning Events

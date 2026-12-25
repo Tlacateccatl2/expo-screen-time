@@ -14,7 +14,9 @@ describe("named exports", () => {
         [...read(file).matchAll(/export (?:const|function) (\w+)/g)].map((m) => m[1]),
       ),
     );
-    expect(native.filter((name) => !exported.has(name))).toEqual([]);
+    // The comparison slot is the component's: only <DeviceActivityReport compareDays> writes it.
+    const internal = ["setComparisonTemplate", "clearComparisonTemplate"];
+    expect(native.filter((name) => !exported.has(name))).toEqual(internal);
   });
 });
 

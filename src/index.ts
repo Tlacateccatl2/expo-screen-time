@@ -14,12 +14,8 @@ import type {
   ScreenTimePermissionResponse,
 } from "./ExpoScreenTime.types";
 import ExpoScreenTimeModule from "./ExpoScreenTimeModule";
-import { serializeTemplate } from "./report/serializeTemplate";
-import {
-  acquireTemplate,
-  clearTemplateChannel,
-  IMPERATIVE_OWNER,
-} from "./report/templateChannel";
+import { serializeComparison, serializeTemplate } from "./report/serializeTemplate";
+import { IMPERATIVE_OWNER, reportChannel } from "./report/templateChannel";
 
 export const useScreenTimePermissions = createPermissionHook<
   ScreenTimePermissionResponse,
@@ -72,7 +68,7 @@ export type {
   ReportItemBinding,
   DurationStyle,
 } from "./report/ReportComponents";
-export { serializeTemplate };
+export { serializeComparison, serializeTemplate };
 export type {
   ReportTemplate,
   ReportTemplateNode,
@@ -88,12 +84,12 @@ export type {
  * `usageReports` feature).
  */
 export function setReportTemplate(element: ReactElement): void {
-  acquireTemplate(IMPERATIVE_OWNER, JSON.stringify(serializeTemplate(element)));
+  reportChannel.acquire(IMPERATIVE_OWNER, JSON.stringify(serializeTemplate(element)));
 }
 
 /** Remove the custom report template (back to the "No custom template set" placeholder). */
 export function clearReportTemplate(): void {
-  clearTemplateChannel();
+  reportChannel.clear();
 }
 
 // Components

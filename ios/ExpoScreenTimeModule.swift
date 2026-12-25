@@ -441,6 +441,39 @@ public class ExpoScreenTimeModule: Module {
             defaults.synchronize()
         }
 
+        // The comparisons' template (`compareDays`), read by the
+        // AppComparisonReport scene: a slot of its own.
+        Function("setComparisonTemplate") { (templateJson: String) in
+            guard let bundleId = Bundle.main.bundleIdentifier,
+                  let defaults = UserDefaults(suiteName: "group.\(bundleId)") else {
+                return
+            }
+            defaults.set(templateJson, forKey: "expo_st_comparison_template")
+            defaults.synchronize()
+        }
+
+        Function("clearComparisonTemplate") {
+            guard let bundleId = Bundle.main.bundleIdentifier,
+                  let defaults = UserDefaults(suiteName: "group.\(bundleId)") else {
+                return
+            }
+            defaults.removeObject(forKey: "expo_st_comparison_template")
+            defaults.synchronize()
+        }
+
+        // Screen Time keeps weeks of use itself; only Android has to store them.
+        AsyncFunction("recordUsageHistory") { (promise: Promise) in
+            promise.reject(.unsupported, Self.usageHistoryUnsupportedMessage)
+        }
+
+        AsyncFunction("getUsageHistoryStatus") { (_: Int, promise: Promise) in
+            promise.reject(.unsupported, Self.usageHistoryUnsupportedMessage)
+        }
+
+        AsyncFunction("clearUsageHistory") { (promise: Promise) in
+            promise.reject(.unsupported, Self.usageHistoryUnsupportedMessage)
+        }
+
         // MARK: - Debug
 
         AsyncFunction("debugShieldConfig") { () -> [String: Any] in
@@ -815,6 +848,10 @@ public class ExpoScreenTimeModule: Module {
             Prop("selectionId") { (view: ExpoScreenTimeReportView, selectionId: String?) in
                 view.setSelectionId(selectionId)
             }
+
+            Prop("compareDays") { (view: ExpoScreenTimeReportView, compareDays: Int?) in
+                view.setCompareDays(compareDays)
+            }
         }
 
         View(ExpoScreenTimeTokenLabelView.self) {
@@ -1036,6 +1073,9 @@ public class ExpoScreenTimeModule: Module {
         let rollback: Error
     }
 
+    static let usageHistoryUnsupportedMessage =
+        "The usage history is Android only: Screen Time keeps it on iOS; check getCapabilities().usageHistory first"
+
     static let invalidActivityNameMessage =
         "activityName must not be empty, start with '\(ActivityRegistration.reservedPrefix)' "
         + "or contain '\(ActivityRegistration.generationSeparator)'"
@@ -1145,6 +1185,17 @@ public class ExpoScreenTimeModule: Module {
             // are reset before the registration — a threshold callback can
             // fire within milliseconds of it.
             let plan = ActivityRegistration.intervalPlan(for: decision, previous: previous.interval, now: now, restoring: false)
+            // A notice about an interval that is over, or a limit that is gone
+            // or was changed, is no longer true. The record stays: within the
+            // same interval nothing is told twice (it names its interval).
+            if let interval = previous.interval {
+                let noticed = defaults.getNoticedThresholds(activityName: activityName, interval: interval)
+                withdrawNotices(of: activityName, events: plan.recordsEnd ? noticed : ThresholdNotices.outdated(
+                    noticed,
+                    previous: previous.config?["events"] as? [[String: Any]] ?? [],
+                    current: config["events"] as? [[String: Any]] ?? []
+                ))
+            }
             apply(plan, to: activityName)
             return (previous, generation, plan)
         }
@@ -1328,6 +1379,9 @@ public class ExpoScreenTimeModule: Module {
     private func buildEvents(from config: [String: Any]) throws -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
         var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
         for eventConfig in config["events"] as? [[String: Any]] ?? [] {
+            if ThresholdNotice.parse(eventConfig["notice"]) == .invalid {
+                throw screenTimeError(.invalidConfig, ThresholdNotice.shape)
+            }
             if let (eventName, event) = try buildEvent(from: eventConfig) {
                 events[eventName] = event
             }
@@ -1351,11 +1405,22 @@ public class ExpoScreenTimeModule: Module {
             sharedDefaults.recordEvent(activityName: activityName, eventType: "intervalDidEnd")
             notifyEventListeners()
         }
+        withdrawNotices(of: activityName, events: sharedDefaults.takeNoticedThresholds(activityName: activityName))
         sharedDefaults.clearActiveInterval(activityName: activityName)
         sharedDefaults.removeMonitoringConfig(activityName: activityName)
         sharedDefaults.removeSelectionId(activityName: activityName)
         screenTimeManager.clearStore(named: BlockStore.activity(activityName))
         sharedDefaults.pruneShieldOwners(ofActivity: activityName)
+    }
+
+    /// Take down the threshold notices of `events` once the caller has left
+    /// the lock: these are XPC calls.
+    private func withdrawNotices(of activityName: String, events: [String]) {
+        guard !events.isEmpty else { return }
+        let identifiers = ThresholdNotice.identifiers(activityName: activityName, eventNames: events)
+        DispatchQueue.global(qos: .utility).async {
+            UnlockWarningNotifications.remove(identifiers)
+        }
     }
 
     /// Builds before block composition stored a config and a selection per
@@ -1795,6 +1860,9 @@ public class ExpoScreenTimeModule: Module {
                 "appRemovalProtection": "none",
                 "appInstallationBlocking": "none",
                 "usageReports": false,
+                "usageComparison": false,
+                "usageHistory": false,
+                "thresholdNotice": false,
                 "shieldOpenApp": "notification",
                 "openApplication": false,
                 "limits": limits,
@@ -1814,6 +1882,10 @@ public class ExpoScreenTimeModule: Module {
             "appInstallationBlocking": protection,
             // The config plugin can leave the report extension out.
             "usageReports": Self.embedsExtension("DeviceActivityReportExtension"),
+            "usageComparison": Self.embedsExtension("DeviceActivityReportExtension"),
+            // Screen Time keeps the days itself.
+            "usageHistory": false,
+            "thresholdNotice": true,
             "shieldOpenApp": "notification",
             "openApplication": false,
             "limits": limits,

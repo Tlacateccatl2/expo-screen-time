@@ -50,6 +50,8 @@ internal data class ThresholdConfig(
   val thresholdSeconds: Int,
   val includesPastActivity: Boolean = true,
   val blockOnThreshold: Boolean = false,
+  /** The notification to post when the threshold is reached ([ThresholdNotice]); null for none. */
+  val notice: ThresholdNotice? = null,
 ) {
   fun toJson(): JSONObject = JSONObject()
     .put("eventName", eventName)
@@ -57,6 +59,7 @@ internal data class ThresholdConfig(
     .put("threshold", thresholdSeconds)
     .put("includesPastActivity", includesPastActivity)
     .put("blockOnThreshold", blockOnThreshold)
+    .putOpt("notice", notice?.toJson())
 
   companion object {
     fun fromJson(value: Any?): ThresholdConfig? {
@@ -67,6 +70,7 @@ internal data class ThresholdConfig(
         ConfigValues.int(dict["threshold"]) ?: return null,
         ConfigValues.bool(dict["includesPastActivity"]) ?: true,
         ConfigValues.bool(dict["blockOnThreshold"]) ?: false,
+        (ThresholdNotice.parse(dict["notice"]) as? ThresholdNotice.Parsed.Valid)?.notice,
       )
     }
   }
@@ -254,11 +258,15 @@ internal object MonitoringValidation {
    * integer `threshold` is skipped, a later entry with the same name wins.
    * An entry without `selectionId` meters nothing on iOS (empty token sets)
    * and can never fire, so it is skipped here too — same observable
-   * behaviour, no nullable selection downstream.
+   * behaviour, no nullable selection downstream. A malformed `notice` is
+   * refused: dropped quietly, the app would never learn that nothing is posted.
    */
   private fun buildEvents(value: Any?): List<ThresholdConfig> {
     val result = LinkedHashMap<String, ThresholdConfig>()
     for (entry in ConfigValues.list(value) ?: emptyList()) {
+      if (ThresholdNotice.parse(ConfigValues.map(entry)?.get("notice")) == ThresholdNotice.Parsed.Invalid) {
+        throw ScreenTimeException(INVALID_CONFIG, ThresholdNotice.SHAPE)
+      }
       val event = ThresholdConfig.fromJson(entry) ?: continue
       result.remove(event.eventName)
       result[event.eventName] = event

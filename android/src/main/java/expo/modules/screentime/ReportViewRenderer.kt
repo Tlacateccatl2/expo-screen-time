@@ -20,6 +20,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.children
 import kotlin.math.roundToInt
 
 /**
@@ -397,6 +399,12 @@ internal class ReportViewRenderer(
 
   private fun itemList(node: ReportNode.ItemList): Built {
     val props = node.props
+    if (node.rows.isEmpty() && node.emptyText != null && node.kind == ReportNode.ListKind.APP_CHANGES) {
+      val view = textView(node.emptyText, mapOf("size" to props["emptySize"]), defaultSize = 15.0, defaultLineLimit = null)
+      view.setTextColor(ReportProps.color(props, "emptyColor") ?: palette.secondaryLabel)
+      view.gravity = Gravity.START
+      return Built(view, fullWidth = true)
+    }
     if (node.rows.isEmpty() && node.emptyText != null) {
       val view = TextView(context)
       view.text = node.emptyText
@@ -425,10 +433,29 @@ internal class ReportViewRenderer(
         )
         lp.gravity = Gravity.START
         list.addView(built.view, lp)
+        if (node.kind == ReportNode.ListKind.APP_CHANGES) readAsOne(built.view, child)
         fullWidth = fullWidth || built.fullWidth
       }
     }
     return Built(list, fullWidth = fullWidth)
+  }
+
+  /** A row a screen reader stops on once and reads whole ("Maps, 2 h less"), not piece by piece. */
+  private fun readAsOne(view: View, node: ReportNode) {
+    val texts = ArrayList<String>()
+    fun collect(node: ReportNode) {
+      when (node) {
+        is ReportNode.Stack -> node.children.forEach(::collect)
+        is ReportNode.Text -> texts.add(node.text)
+        is ReportNode.AppTitle -> texts.add(node.text)
+        else -> Unit
+      }
+    }
+    collect(node)
+    if (texts.isEmpty()) return
+    view.contentDescription = texts.joinToString(", ")
+    ViewCompat.setScreenReaderFocusable(view, true)
+    (view as? ViewGroup)?.children?.forEach { it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
   }
 
   private fun appIcon(node: ReportNode.AppIcon): Built {

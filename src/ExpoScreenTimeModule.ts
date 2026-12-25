@@ -17,6 +17,7 @@ import type {
   TemporaryUnlockGrant,
   TemporaryUnlockOptions,
   TokenHandle,
+  UsageHistoryStatus,
   MonitorEvent,
   PermissionStepId,
   ScreenTimePermissionOptions,
@@ -303,6 +304,38 @@ declare class ExpoScreenTimeModule extends NativeModule<ExpoScreenTimeModuleEven
   setReportTemplate(templateJson: string): void;
   /** Remove the custom template — the report falls back to its placeholder. */
   clearReportTemplate(): void;
+  /**
+   * The same slot for comparisons (`<DeviceActivityReport compareDays>`), a
+   * second one so that neither replaces the other's layout. The component
+   * writes it. Throws `UNSUPPORTED` where `getCapabilities().usageComparison`
+   * is off.
+   */
+  setComparisonTemplate(templateJson: string): void;
+  /** Remove the comparison template. */
+  clearComparisonTemplate(): void;
+  /**
+   * Store how long each app was used on every finished day of the last 14
+   * that is not stored yet, for `<DeviceActivityReport compareDays>`: Android
+   * itself forgets after about ten days. The store is private to the app, off
+   * the system's backups, and never readable from JavaScript. Call it at
+   * launch, on return to the app and from a background task: it reads nothing
+   * when no day is missing. A day Android no longer has whole is left out, and
+   * without usage access nothing is stored. Rejects `UNSUPPORTED` unless
+   * `getCapabilities().usageHistory`.
+   * @platform android
+   */
+  recordUsageHistory(): Promise<void>;
+  /**
+   * How many days of a comparison of `compareDays` (1 to 7) are stored: counts
+   * only, no app and no time. The comparison draws once `days` is `needed`.
+   * @platform android
+   */
+  getUsageHistoryStatus(compareDays: number): Promise<UsageHistoryStatus>;
+  /**
+   * Delete the stored days, for an app's "delete my data".
+   * @platform android
+   */
+  clearUsageHistory(): Promise<void>;
   /**
    * The App Group the extensions share with the app (`group.<bundle id>`).
    * @platform ios

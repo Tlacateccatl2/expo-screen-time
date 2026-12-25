@@ -9,5 +9,9 @@ struct DeviceActivityReportExtensionApp: DeviceActivityReportExtension {
         CustomTemplateReport { templateData in
             CustomTemplateView(data: templateData)
         }
+        // The same renderer over two periods (`compareDays`).
+        AppComparisonReport { templateData in
+            CustomTemplateView(data: templateData)
+        }
     }
 }
