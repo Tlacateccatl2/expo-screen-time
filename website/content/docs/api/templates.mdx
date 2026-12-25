@@ -56,7 +56,8 @@ placeholder.
   render inside the extension, and hooks can't run during serialization. Both
   produce descriptive errors in development.
 - **One template at a time.** The native slot carries a single template — the
-  last mounted templated report wins.
+  last mounted templated report wins. [Comparisons](#comparisons) have a second
+  slot of their own, under the same rule.
 - **Size the container.** The report can't report its content height back to
   React Native: the template is clipped to the component's `style`. Give it a
   `height` that fits your layout.
@@ -85,6 +86,7 @@ placeholder.
 | `appDuration` | item | The current app/category's usage (seconds) |
 | `appName` | item | The current app/category's display name |
 | `rank` | item | 1-based position in the list |
+| `appDelta` | item of [`AppChanges`](#comparisons) | How much the app's use changed (seconds, always positive) |
 
 **Pickups.** A pickup is a screen wake, as Apple's Screen Time counts them: on
 Android every `SCREEN_INTERACTIVE` event in the window is one, whether or not
@@ -98,6 +100,7 @@ next to Apple's taxonomy.
 
 **Scopes.** Root bindings work anywhere. Item bindings only work inside the
 per-item template of [`TopApps` / `Categories`](#reporttopapps--reportcategories)
+or [`AppChanges`](#comparisons)
 (a descriptive error is thrown otherwise).
 
 **Formatting durations.** On `Report.Text`, `durationStyle` picks the format,
@@ -192,6 +195,7 @@ Exactly one of the two is required.
 | `text` | `string` | — | Static content (string children work too) |
 | `bind` | binding key | — | Native value to display (see [Bindings](#bindings)) |
 | `durationStyle` | `'abbreviated' \| 'short' \| 'full'` | `'abbreviated'` | Format for duration bindings |
+| `pattern` | `string` | — | A sentence around the bound value, which replaces `{value}` in it (`"{value} less"`) |
 | `format` | `'percent'` | — | Render the binding as `Math.round(value / goal * 100)%` |
 | `goal` | `number` | — | Required with `format="percent"`, in the binding's unit |
 | `size` | `number` | `15` | Font size (points) |
@@ -327,6 +331,57 @@ The current item's display name. Item scope only.
   </Report.HStack>
 </Report.Categories>
 ```
+
+## Comparisons [#comparisons]
+
+`<DeviceActivityReport compareDays={7}>` compares the last 7 full days with the
+7 before them (1 to 7 days each; today is left out). Its only source of data is
+`Report.AppChanges`, the apps whose use changed; anything that reads a single
+period (`TopApps`, `Chart`, a root binding) is a template error there. Check
+`getCapabilities().usageComparison`.
+
+```tsx
+<DeviceActivityReport
+  compareDays={7}
+  pending={<Report.Text text="Two weeks of measuring first." size={14} />}
+  style={{ height: 160 }}
+>
+  <Report.AppChanges direction="down" limit={3} emptyText="No app went down much.">
+    <Report.HStack spacing={8}>
+      <Report.AppIcon size={24} />
+      <Report.AppTitle />
+      <Report.Spacer />
+      <Report.Text bind="appDelta" pattern="{value} less" durationStyle="short" />
+    </Report.HStack>
+  </Report.AppChanges>
+</DeviceActivityReport>
+```
+
+`pending` is drawn while the device does not have every day of the comparison:
+a missing day is never read as a day without use.
+
+| `Report.AppChanges` prop | Type | Default | Description |
+|---|---|---|---|
+| `direction` | `'down' \| 'up'` | required | The apps used less, or those used more |
+| `minChange` | `number` | `600` | The least change that lists an app, in seconds over the whole period |
+| `limit` | `number` | `5` | Max rows, the biggest change first |
+| `spacing` | `number` | `8` | Points between rows |
+| `emptyText`, `emptySize`, `emptyColor` | | —, `15`, secondary label | Shown when no app changed that much |
+| `children` | `Report.*` | required | The per-item template: `appDelta` is the change, `appDuration` the recent use |
+
+**iOS** reads the days from Screen Time. It never says how far back its data
+goes, so the comparison is drawn once there was use on the day before its first
+one.
+
+**Android** forgets usage events after about ten days, so the library keeps the
+last 14 finished days itself, in a file private to the app that no backup of the
+system's carries. Nothing is stored until you ask (`getCapabilities().usageHistory`):
+
+| Function | What it does |
+|---|---|
+| `recordUsageHistory()` | Stores every finished day of the last 14 that is missing. Call it at launch, on return to the app and from a background task; it reads nothing when no day is missing. A day Android no longer has whole is left out |
+| `getUsageHistoryStatus(compareDays)` | `{ days, needed }`: how many days of the comparison are stored. Counts only: no app, no time |
+| `clearUsageHistory()` | Deletes the stored days, for an app's "delete my data" |
 
 ## Imperative API [#imperative-api]
 

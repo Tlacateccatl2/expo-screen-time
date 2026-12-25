@@ -10,11 +10,11 @@ import {
 } from "react-native";
 
 import { getCapabilities } from "./functions";
-import { serializeTemplate } from "./report/serializeTemplate";
+import { serializeComparison, serializeTemplate } from "./report/serializeTemplate";
 import {
-  acquireTemplate,
+  comparisonChannel,
   hashTemplate,
-  releaseTemplate,
+  reportChannel,
 } from "./report/templateChannel";
 
 /**
@@ -41,6 +41,27 @@ export interface DeviceActivityReportProps {
    */
   selectionId?: string;
 
+  /**
+   * Compare the last `compareDays` full days (1 to 7, today left out) with as
+   * many before them, instead of reporting one period: `filterSegment`,
+   * `filterDate` and `selectionId` are ignored, `Report.AppChanges` is the only source of data,
+   * and the template goes to a slot of its own, so it never replaces another
+   * report's. Check `getCapabilities().usageComparison`.
+   *
+   * iOS reads the days from Screen Time. Android keeps them itself, because the
+   * system forgets after about ten: call `recordUsageHistory()` regularly, and
+   * `getUsageHistoryStatus()` says how many it has. Remount (a new `key`) after
+   * midnight for the new day.
+   */
+  compareDays?: number;
+
+  /**
+   * With `compareDays`: a `Report.*` tree drawn in place of the children while
+   * the device does not have every day of the comparison. A missing day is
+   * never read as a day without use.
+   */
+  pending?: ReactElement;
+
   /** Container layout style */
   style?: StyleProp<ViewStyle>;
 
@@ -56,7 +77,8 @@ export interface DeviceActivityReportProps {
    * renders a "No custom template set" placeholder.
    *
    * One template is active at a time (the native slot is a single channel) —
-   * the last mounted report with children wins.
+   * the last mounted report with children wins. Reports with `compareDays`
+   * share a second slot, under the same rule.
    *
    * **Sizing:** the report cannot report its content height back to React
    * Native — the template is clipped to this component's `style`. Size the
@@ -73,6 +95,8 @@ interface NativeReportViewProps {
    * it (the SwiftUI view identity on iOS, a render on Android). */
   templateHash?: string;
   selectionId?: string;
+  /** Set on a comparison: the view reads the comparison slot. */
+  compareDays?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -89,12 +113,16 @@ const NativeReportView =
 
 // A build either renders reports or not; the native read (a file probe on iOS)
 // is taken once.
-let supportedInThisBuild: boolean | null = null;
-function usageReportsSupported(): boolean {
+let supportedInThisBuild: { report: boolean; comparison: boolean } | null = null;
+function reportSupported(kind: "report" | "comparison"): boolean {
   if (supportedInThisBuild === null) {
-    supportedInThisBuild = getCapabilities().usageReports === true;
+    const capabilities = getCapabilities();
+    supportedInThisBuild = {
+      report: capabilities.usageReports === true,
+      comparison: capabilities.usageComparison === true,
+    };
   }
-  return supportedInThisBuild;
+  return supportedInThisBuild[kind];
 }
 
 /**
@@ -121,6 +149,8 @@ export function DeviceActivityReport({
   filterSegment = "daily",
   filterDate,
   selectionId,
+  compareDays,
+  pending,
   style,
   children,
 }: DeviceActivityReportProps) {
@@ -133,13 +163,21 @@ export function DeviceActivityReport({
 
   // Whether this build renders reports: the fallback must never call into a
   // template slot the build does not have (it rejects UNSUPPORTED).
-  const supported = NativeReportView != null && usageReportsSupported();
+  const comparing = compareDays !== undefined;
+  const supported =
+    NativeReportView != null &&
+    reportSupported(comparing ? "comparison" : "report");
+  const channel = comparing ? comparisonChannel : reportChannel;
 
   // Serialize the template every render (trees are tiny). Template errors
   // throw here on purpose — fail fast in dev instead of silently natively.
   const templateJson =
     supported && children != null
-      ? JSON.stringify(serializeTemplate(children as ReactElement))
+      ? JSON.stringify(
+          comparing
+            ? serializeComparison(children as ReactElement, compareDays, pending)
+            : serializeTemplate(children as ReactElement),
+        )
       : null;
 
   // Write during render (idempotent per owner+json): the native view below is
@@ -147,7 +185,7 @@ export function DeviceActivityReport({
   // side may read the slot as soon as that identity changes — a post-commit
   // effect would race it and briefly expose an empty/stale template.
   if (templateJson != null) {
-    acquireTemplate(templateOwner, templateJson);
+    channel.acquire(templateOwner, templateJson);
   }
 
   useEffect(() => {
@@ -155,16 +193,16 @@ export function DeviceActivityReport({
     return () => {
       // Release on unmount (and when children are removed): restores the most
       // recent surviving templated report, or clears the channel.
-      releaseTemplate(templateOwner);
+      channel.release(templateOwner);
     };
-  }, [supported, templateOwner]);
+  }, [supported, channel, templateOwner]);
 
   useEffect(() => {
     // Children removed while mounted → give up the claim.
     if (supported && templateJson == null) {
-      releaseTemplate(templateOwner);
+      channel.release(templateOwner);
     }
-  }, [supported, templateJson, templateOwner]);
+  }, [supported, templateJson, channel, templateOwner]);
 
   // Fallback where the build cannot render reports (and on web).
   if (!supported || !NativeReportView) {
@@ -184,6 +222,7 @@ export function DeviceActivityReport({
       filterSegment={filterSegment}
       filterDate={dateTimestamp}
       selectionId={selectionId}
+      compareDays={compareDays}
       templateHash={
         templateJson != null ? hashTemplate(templateJson) : undefined
       }

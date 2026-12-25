@@ -60,6 +60,17 @@ class ExpoScreenTimeModule : Module() {
     if (missing.isNotEmpty()) throw FeatureNotInBuildException(function, missing)
   }
 
+  private val history by lazy { UsageHistoryStore(context) }
+
+  /** Runs [work] on the reports' thread and settles [promise] with what it returns, or with why it failed (never an app's name). */
+  private fun onReportThread(promise: Promise, work: () -> Any?) = ReportUsageSource.thread.execute {
+    try {
+      promise.resolve(work())
+    } catch (e: Exception) {
+      promise.reject("ERR_USAGE_HISTORY", "The usage history could not be read or written (${e.javaClass.simpleName})", e)
+    }
+  }
+
   /** The packages of the installed apps that [match] picks, without the ones the engine never shields. */
   private fun installedApps(match: Map<String, Any?>): List<String> {
     val parsed = InstalledAppMatch.parse(match)
@@ -193,6 +204,9 @@ class ExpoScreenTimeModule : Module() {
         "appRemovalProtection" to if (build.blocking) "friction" else "none",
         "appInstallationBlocking" to if (build.blocking) "friction" else "none",
         "usageReports" to build.has(Feature.usageReports),
+        "usageComparison" to build.has(Feature.usageReports),
+        "usageHistory" to build.has(Feature.usageReports),
+        "thresholdNotice" to build.engine,
         "shieldOpenApp" to "direct",
         "openApplication" to false,
         "limits" to mapOf(
@@ -423,12 +437,50 @@ class ExpoScreenTimeModule : Module() {
     // and clears it when the last templated report unmounts.
     Function("setReportTemplate") { templateJson: String ->
       requireInBuild("setReportTemplate", Feature.usageReports)
-      ReportTemplateChannel.set(templateJson)
+      ReportTemplateChannel.report.set(templateJson)
     }
 
     Function("clearReportTemplate") {
       requireInBuild("clearReportTemplate", Feature.usageReports)
-      ReportTemplateChannel.set(null)
+      ReportTemplateChannel.report.set(null)
+    }
+
+    // The comparisons' slot, written the same way.
+    Function("setComparisonTemplate") { templateJson: String ->
+      requireInBuild("setComparisonTemplate", Feature.usageReports)
+      ReportTemplateChannel.comparison.set(templateJson)
+    }
+
+    Function("clearComparisonTemplate") {
+      requireInBuild("clearComparisonTemplate", Feature.usageReports)
+      ReportTemplateChannel.comparison.set(null)
+    }
+
+    // The days a comparison needs and Android forgets (UsageHistoryStore), on
+    // the reports' thread: the first pass reads ten days of events, and a
+    // `clear` asked for after a `record` runs after it.
+    AsyncFunction("recordUsageHistory") { promise: Promise ->
+      requireInBuild("recordUsageHistory", Feature.usageReports)
+      onReportThread(promise) {
+        history.record()
+        null
+      }
+    }
+
+    AsyncFunction("getUsageHistoryStatus") { compareDays: Int, promise: Promise ->
+      requireInBuild("getUsageHistoryStatus", Feature.usageReports)
+      if (compareDays !in 1..UsageComparison.MAX_COMPARE_DAYS) {
+        throw ScreenTimeException(ScreenTimeException.INVALID_CONFIG, "compareDays must be from 1 to ${UsageComparison.MAX_COMPARE_DAYS}")
+      }
+      onReportThread(promise) { mapOf("days" to history.storedDays(compareDays), "needed" to 2 * compareDays) }
+    }
+
+    AsyncFunction("clearUsageHistory") { promise: Promise ->
+      requireInBuild("clearUsageHistory", Feature.usageReports)
+      onReportThread(promise) {
+        history.clear()
+        null
+      }
     }
 
     // MARK: - Selection Store
@@ -498,6 +550,7 @@ class ExpoScreenTimeModule : Module() {
       Prop("filterDate") { view: ExpoScreenTimeReportView, filterDate: Double? -> view.filterDate = filterDate }
       Prop("templateHash") { view: ExpoScreenTimeReportView, templateHash: String? -> view.templateHash = templateHash }
       Prop("selectionId") { view: ExpoScreenTimeReportView, selectionId: String? -> view.selectionId = selectionId }
+      Prop("compareDays") { view: ExpoScreenTimeReportView, compareDays: Int? -> view.compareDays = compareDays }
       OnViewDidUpdateProps { view: ExpoScreenTimeReportView -> view.render() }
     }
 

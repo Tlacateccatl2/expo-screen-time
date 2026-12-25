@@ -94,6 +94,12 @@ internal data class ActiveInterval(
    * the same occurrence shields again, as on iOS.
    */
   val liftedThresholds: Set<String> = emptySet(),
+  /**
+   * The events whose [ThresholdNotice] had its turn in this occurrence. Kept
+   * by a re-registration inside it, like [warningIssued]: the thresholds are
+   * re-armed and reached again, the person is told once.
+   */
+  val noticed: Set<String> = emptySet(),
 ) {
   /**
    * Whether this marker is the occurrence `current` describes: the bounds
@@ -133,6 +139,7 @@ internal data class ActiveInterval(
     .put(THRESHOLDS, JSONObject().also { json -> thresholds.forEach { (name, progress) -> json.put(name, progress.toJson()) } })
     .put(LIFTED, lifted)
     .put(LIFTED_THRESHOLDS, JSONArray(liftedThresholds.sorted()))
+    .put(NOTICED, JSONArray(noticed.sorted()))
 
   companion object {
     private const val STARTED_AT = "startedAt"
@@ -142,6 +149,7 @@ internal data class ActiveInterval(
     private const val THRESHOLDS = "thresholds"
     private const val LIFTED = "lifted"
     private const val LIFTED_THRESHOLDS = "liftedThresholds"
+    private const val NOTICED = "noticed"
 
     fun fromJson(json: JSONObject): ActiveInterval? {
       val startedAt = ConfigValues.long(json.opt(STARTED_AT)) ?: return null
@@ -150,9 +158,16 @@ internal data class ActiveInterval(
       val thresholds = LinkedHashMap<String, ThresholdProgress>()
       val json2 = json.optJSONObject(THRESHOLDS)
       if (json2 != null) for (name in json2.keys()) json2.optJSONObject(name)?.let(ThresholdProgress::fromJson)?.let { thresholds[name] = it }
-      val lifted = LinkedHashSet<String>()
-      json.optJSONArray(LIFTED_THRESHOLDS)?.let { array -> for (i in 0 until array.length()) (array.opt(i) as? String)?.let(lifted::add) }
-      return ActiveInterval(startedAt, Occurrence(start, end), json.optBoolean(WARNING_ISSUED, false), thresholds, json.optBoolean(LIFTED, false), lifted)
+      return ActiveInterval(
+        startedAt, Occurrence(start, end), json.optBoolean(WARNING_ISSUED, false), thresholds, json.optBoolean(LIFTED, false),
+        names(json.optJSONArray(LIFTED_THRESHOLDS)), names(json.optJSONArray(NOTICED)),
+      )
+    }
+
+    private fun names(array: JSONArray?): Set<String> {
+      val names = LinkedHashSet<String>()
+      if (array != null) for (i in 0 until array.length()) (array.opt(i) as? String)?.let(names::add)
+      return names
     }
   }
 }
@@ -270,10 +285,12 @@ internal data class MonitoringState(
     val historyRequests: List<HistoryRequest> = emptyList(),
     /** Something other than usage totals changed (a backfill landed, a marker moved). */
     val changed: Boolean = false,
+    /** Notices to post and withdraw, in order ([NoticeChange.settle]), once the document holds [state]. */
+    val notices: List<NoticeChange> = emptyList(),
   ) {
     /** Whether the document must be written before anything acts on the result. */
     val durable: Boolean
-      get() = recorded.isNotEmpty() || historyRequests.isNotEmpty() || changed
+      get() = recorded.isNotEmpty() || historyRequests.isNotEmpty() || changed || notices.isNotEmpty()
   }
 
   /** `getMonitoredActivities()`. */
@@ -305,9 +322,15 @@ internal data class MonitoringState(
         val occurrence = current!!
         // A re-registration re-arms the thresholds: fresh accumulators, the warning kept only for the same occurrence.
         val thresholds = armThresholds(activity, occurrence, nowMs, selections, requests)
-        val warningIssued = previous?.takeIf { it.belongsTo(occurrence) }?.warningIssued ?: false
-        intervals[name] = ActiveInterval(marker.startedAtMs, occurrence, warningIssued, thresholds)
+        val same = previous?.takeIf { it.belongsTo(occurrence) }
+        intervals[name] = ActiveInterval(marker.startedAtMs, occurrence, same?.warningIssued ?: false, thresholds, noticed = same?.noticed ?: emptySet())
       }
+    }
+    // A notice about a limit that is gone or was changed is no longer true;
+    // one about an occurrence that ended is over.
+    val before = activities[name]?.config?.events.orEmpty()
+    val outdated = previous?.noticed.orEmpty().filter { eventName ->
+      plan.recordsEnd || config.events.firstOrNull { it.eventName == eventName } != before.firstOrNull { it.eventName == eventName }
     }
 
     val next = copy(
@@ -318,7 +341,7 @@ internal data class MonitoringState(
     )
     // A threshold already met (0 s, or met before the restart) fires now.
     val evaluated = next.evaluate(name, nowMs)
-    return Result(evaluated.state, recorded + evaluated.recorded, requests)
+    return Result(evaluated.state, recorded + evaluated.recorded, requests, notices = withdrawn(name, outdated) + evaluated.notices)
   }
 
   /** `stopMonitoring`: the activity's `intervalDidEnd` if an interval was in progress, then every trace of it. Unknown names are a no-op. */
@@ -331,19 +354,21 @@ internal data class MonitoringState(
     // Nothing monitored: the stream is not read any more, so the tracker
     // must not claim to know the resumed set (the next registration seeds afresh).
     val foreground = if (remaining.isEmpty()) UsageForegroundState() else this.foreground
-    return Result(copy(activities = remaining, intervals = intervals - activityName, log = log, foreground = foreground, revision = revision + 1), recorded)
+    return Result(copy(activities = remaining, intervals = intervals - activityName, log = log, foreground = foreground, revision = revision + 1), recorded, notices = withdrawn(activityName, intervals[activityName]?.noticed.orEmpty()))
   }
 
   /** `stopAllMonitoring`: every activity, in name order. Manual blocks and unlocks are other layers' and stay. */
   fun stopAll(nowMs: Long): Result {
     var state = this
     val recorded = ArrayList<MonitorEvent>()
+    val notices = ArrayList<NoticeChange>()
     for (name in (activities.keys + intervals.keys).sorted()) {
       val result = state.stop(name, nowMs)
       state = result.state
       recorded.addAll(result.recorded)
+      notices.addAll(result.notices)
     }
-    return Result(state, recorded)
+    return Result(state, recorded, notices = notices)
   }
 
   /**
@@ -435,6 +460,7 @@ internal data class MonitoringState(
     state = state.feed(usage, uptoMs, selections)
     val recorded = ArrayList<MonitorEvent>()
     val requests = ArrayList<HistoryRequest>()
+    val notices = ArrayList<NoticeChange>()
 
     for (name in state.activities.keys.sorted()) {
       val activity = state.activities.getValue(name)
@@ -457,6 +483,9 @@ internal data class MonitoringState(
           val reached = state.evaluate(name, nowMs, includeWarnings = false)
           state = reached.state
           recorded.addAll(reached.recorded)
+          // Reached at the last moment or shown for hours: over with the interval.
+          notices.addAll(reached.notices)
+          notices.addAll(withdrawn(name, state.intervals[name]?.noticed.orEmpty()))
           log = state.log
           log = log.append(name, MonitorEvent.INTERVAL_DID_END, null, nowMs).also { recorded.add(it.second) }.first
           intervals.remove(name)
@@ -471,14 +500,16 @@ internal data class MonitoringState(
       val evaluated = state.evaluate(name, nowMs)
       state = evaluated.state
       recorded.addAll(evaluated.recorded)
+      notices.addAll(evaluated.notices)
     }
     // Intervals whose activity is gone (a malformed stored config): end them.
     for (name in (state.intervals.keys - state.activities.keys).sorted()) {
       val (log, event) = state.log.append(name, MonitorEvent.INTERVAL_DID_END, null, nowMs)
       recorded.add(event)
+      notices.addAll(withdrawn(name, state.intervals[name]?.noticed.orEmpty()))
       state = state.copy(intervals = state.intervals - name, log = log)
     }
-    return Result(state, recorded, requests, changed = shifted)
+    return Result(state, recorded, requests, changed = shifted, notices = notices)
   }
 
   /**
@@ -706,8 +737,41 @@ internal data class MonitoringState(
       updated = updated.copy(thresholds = updated.thresholds + (event.eventName to progress))
     }
     if (updated == interval) return Result(this)
-    return Result(copy(intervals = intervals + (name to updated), log = log), recorded)
+    val (noticed, notices) = notices(activity, interval, updated)
+    return Result(copy(intervals = intervals + (name to noticed), log = log), recorded, notices = notices)
   }
+
+  /**
+   * What the thresholds reached between [before] and [after] do to the
+   * notices ([ThresholdNotice]): each has its turn once per occurrence, shown
+   * unless the block it announces is already there; a block that fires takes
+   * down the notices that announced it.
+   */
+  private fun notices(activity: MonitoredActivity, before: ActiveInterval, after: ActiveInterval): Pair<ActiveInterval, List<NoticeChange>> {
+    val events = activity.config.events
+    if (events.none { it.notice != null }) return after to emptyList()
+    fun fired(interval: ActiveInterval, event: ThresholdConfig) = interval.thresholds[event.eventName]?.fired == true
+    fun announces(event: ThresholdConfig, block: ThresholdConfig) =
+      block.blockOnThreshold && block.eventName != event.eventName && block.selectionId == event.selectionId
+
+    val changes = ArrayList<NoticeChange>()
+    val noticed = LinkedHashSet(after.noticed)
+    for (event in events) {
+      val notice = event.notice ?: continue
+      val tag = ThresholdNotice.tag(activity.name, event.eventName)
+      val blocked = events.any { announces(event, it) && fired(after, it) }
+      if (event.eventName in noticed) {
+        if (blocked && events.none { announces(event, it) && fired(before, it) }) changes.add(NoticeChange.Withdraw(tag))
+      } else if (fired(after, event)) {
+        noticed.add(event.eventName)
+        if (!blocked) changes.add(NoticeChange.Post(tag, notice))
+      }
+    }
+    return after.copy(noticed = noticed) to changes
+  }
+
+  private fun withdrawn(activityName: String, eventNames: Collection<String>): List<NoticeChange> =
+    eventNames.map { NoticeChange.Withdraw(ThresholdNotice.tag(activityName, it)) }
 
   // MARK: - Codec
 

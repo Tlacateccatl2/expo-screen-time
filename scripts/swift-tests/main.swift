@@ -1446,5 +1446,63 @@ do {
     check(ReportPeakHour.text(of: hourly([:]), locale: german) == "—", "a dash without a strongest hour")
 }
 
+section("ReportAppChanges — the comparison rule (shared with the Kotlin UsageHistoryTest)")
+do {
+    typealias Change = ReportAppChanges.Change
+    let minute: TimeInterval = 60
+    let recent = ["a": 70 * minute, "b": 210 * minute]
+    let earlier = ["a": 210 * minute, "c": 35 * minute]
+    check(ReportAppChanges.changes(recent: recent, earlier: earlier, down: true, minChange: 600)
+          == [Change(key: "a", delta: 140 * minute, recent: 70 * minute), Change(key: "c", delta: 35 * minute, recent: 0)],
+          "used less: the biggest change first, an app that is no longer there included")
+    check(ReportAppChanges.changes(recent: recent, earlier: earlier, down: false, minChange: 600)
+          == [Change(key: "b", delta: 210 * minute, recent: 210 * minute)], "used more")
+    let later: [String: TimeInterval] = ["same": 60 * minute, "z": 0, "m": 0, "just": 50 * minute, "under": 50 * minute + 1]
+    let before: [String: TimeInterval] = ["same": 60 * minute, "z": 20 * minute, "m": 20 * minute, "just": 60 * minute, "under": 60 * minute]
+    check(ReportAppChanges.changes(recent: later, earlier: before, down: true, minChange: 600).map(\.key) == ["m", "z", "just"],
+          "a change counts from the minimum on, and ties are in a fixed order")
+    check(ReportAppChanges.changes(recent: later, earlier: before, down: false, minChange: 0).isEmpty,
+          "a minimum of zero still lists no unchanged app")
+    let today = date(2026, 10, 27, 0, 0, 0, paris)
+    check(ReportAppChanges.daysAgo(date(2026, 10, 26, 0, 0, 0, paris), today: today, calendar: paris) == 1, "yesterday is one day ago")
+    check(ReportAppChanges.daysAgo(date(2026, 10, 24, 0, 0, 0, paris), today: today, calendar: paris) == 3, "a 25-hour day counts as one")
+    check(ReportAppChanges.daysAgo(today, today: today, calendar: paris) == 0, "today is none")
+    check(ReportAppChanges.isComplete(daysWithUse: [1, 2, 15], compareDays: 7), "use from before the comparison: every day of it is there")
+    check(!ReportAppChanges.isComplete(daysWithUse: Set(1...14), compareDays: 7), "none from before: not known to be")
+}
+
+section("ThresholdNotice (shared with the Kotlin ThresholdNoticeTest)")
+do {
+    let notice = ThresholdNotice(title: "Almost", body: "Less than 5 minutes left")
+    check(ThresholdNotice.parse(nil) == .absent && ThresholdNotice.parse(NSNull()) == .absent, "absent or null: no notice")
+    check(ThresholdNotice.parse(["title": "Almost", "body": "Less than 5 minutes left", "androidChannelId": "x"]) == .notice(notice), "title and body; other keys are ignored")
+    check(ThresholdNotice.parse(["title": "Almost"]) == .invalid && ThresholdNotice.parse("text") == .invalid, "anything else is invalid")
+    check(ThresholdNotice.identifier(activityName: "a_b", eventName: "c") != ThresholdNotice.identifier(activityName: "a", eventName: "b_c"),
+          "identifiers keep names apart")
+
+    func event(_ name: String, minutes: Int, block: Bool = false, notice: Bool = false, selection: String = "APPS") -> [String: Any] {
+        var event: [String: Any] = ["eventName": name, "selectionId": selection, "threshold": minutes * 60, "blockOnThreshold": block]
+        if notice { event["notice"] = ["title": "Almost", "body": "Less than 5 minutes left"] }
+        return event
+    }
+    let limit = [event("limit", minutes: 15, block: true), event("soon", minutes: 10, notice: true)]
+    func reached(_ name: String, noticed: [String] = [], blocked: [String] = [], elapsed: Double? = 36_000) -> ThresholdNotices.Outcome {
+        return ThresholdNotices.reached(name, in: limit, noticed: noticed, blocked: blocked, elapsedSeconds: elapsed)
+    }
+    check(reached("soon") == .init(noticed: ["soon"], post: notice), "posted when its threshold is reached")
+    check(reached("soon", noticed: ["soon"]) == .init(noticed: ["soon"]), "once per occurrence")
+    check(reached("soon", blocked: ["APPS"]) == .init(noticed: ["soon"]), "never once the same apps are blocked, and that was its turn")
+    check(reached("soon", blocked: ["OTHER"]).post == notice, "another limit's block changes nothing")
+    check(reached("soon", elapsed: 60) == .init(noticed: []), "ten minutes of use a minute into the day never happened")
+    check(reached("soon", elapsed: nil).post == notice, "an unknown start is trusted")
+    check(reached("limit", noticed: ["soon"]) == .init(noticed: ["soon"], withdraw: ["soon"]), "the block takes it down")
+    check(reached("limit") == .init(noticed: []) && reached("gone") == .init(noticed: []), "nothing to take down, or an event that is gone")
+
+    let longer = [event("limit", minutes: 60, block: true), event("soon", minutes: 55, notice: true)]
+    check(ThresholdNotices.outdated(["soon"], previous: limit, current: limit) == [], "the same limits again: it stays")
+    check(ThresholdNotices.outdated(["soon"], previous: limit, current: longer) == ["soon"], "a changed limit: no longer so")
+    check(ThresholdNotices.outdated(["soon"], previous: limit, current: []) == ["soon"], "a deleted limit")
+}
+
 print("\n\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -115,6 +115,36 @@ with `MONITORING_ROLLBACK_FAILED` and the activity is stopped: its
 `intervalDidEnd` is recorded if an interval was in progress, and it is no
 longer listed by `getMonitoredActivities`.
 
+### A notice at a threshold [#threshold-notice]
+
+An event's `notice: { title, body }` posts one local notification, in your
+words, when its threshold is reached, with the app closed. To say that a limit
+is near, add an event with the same `selectionId` and a lower `threshold`:
+
+```typescript
+events: [
+  { eventName: 'limit', selectionId: 'social', threshold: 30 * 60, blockOnThreshold: true },
+  {
+    eventName: 'limit-soon', selectionId: 'social', threshold: 25 * 60,
+    notice: { title: 'Almost there', body: 'Less than 5 minutes left today.' },
+  },
+],
+```
+
+- **Once** per event and interval, even when the activity is registered again
+  or the phone restarts.
+- **Never beside the block**: not shown once a `blockOnThreshold` event of the
+  same activity and selection has been reached, and withdrawn when one is.
+- **Withdrawn** when the interval ends, when the activity stops, and when the
+  event is changed or removed.
+- **Word it "less than"**: a threshold can be reached late, when an app opens
+  after a restart or the limit is lowered during the day.
+- The app asks for the notification permission; without it nothing is shown and
+  nothing fails. Android posts on `androidChannelId`, or on a channel of the
+  library's named by the string resource `expo_st_threshold_notice_channel`.
+- A malformed `notice` rejects `INVALID_CONFIG`. Check
+  `getCapabilities().thresholdNotice`: an older build ignores the option.
+
 A schedule that is not daily — `intervalStart` and `intervalEnd` on different
 `weekday`s, e.g. Friday 22:00 to Sunday 06:00 — is registered as given; its
 block is applied when the system reports the interval start, not synchronously.

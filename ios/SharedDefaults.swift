@@ -32,6 +32,10 @@ enum SharedDefaultsKeys {
     /// `<prefix><activityName>` → `[selectionId]` shielded by `blockOnThreshold`
     /// events that fired inside the current interval.
     static let thresholdSelectionsPrefix = "expo_st_threshold_selections_"
+    /// `<prefix><activityName>` → `{ startedAt: ms, events: [eventName] }`: the
+    /// events whose `ThresholdNotice` had its turn in the interval that
+    /// started then.
+    static let thresholdNoticedPrefix = "expo_st_threshold_noticed_"
     /// Pre-composition single "active activity" pointer. Removed on launch.
     static let legacyActiveActivity = "expo_st_active_activity"
     /// `SuspendedSources` of the temporary unlock in progress (see
@@ -542,6 +546,32 @@ class SharedDefaults {
         defaults?.synchronize()
     }
 
+    /// The events whose notice had its turn in `interval` (`ThresholdNotices`).
+    /// A record of another interval does not count.
+    func getNoticedThresholds(activityName: String, interval: ActiveInterval) -> [String] {
+        guard let record = defaults?.dictionary(forKey: SharedDefaultsKeys.thresholdNoticedPrefix + activityName),
+              record["startedAt"] as? Double == interval.startedAt else {
+            return []
+        }
+        return record["events"] as? [String] ?? []
+    }
+
+    func setNoticedThresholds(activityName: String, interval: ActiveInterval, eventNames: [String]) {
+        let record: [String: Any] = ["startedAt": interval.startedAt, "events": eventNames]
+        defaults?.set(record, forKey: SharedDefaultsKeys.thresholdNoticedPrefix + activityName)
+        defaults?.synchronize()
+    }
+
+    /// Forget the record and return its events, whichever interval it was of:
+    /// their notices are over.
+    func takeNoticedThresholds(activityName: String) -> [String] {
+        let key = SharedDefaultsKeys.thresholdNoticedPrefix + activityName
+        let events = defaults?.dictionary(forKey: key)?["events"] as? [String] ?? []
+        defaults?.removeObject(forKey: key)
+        defaults?.synchronize()
+        return events
+    }
+
     /// Put a threshold list back (rolling a failed registration back).
     func setThresholdSelectionIds(activityName: String, selectionIds: [String]) {
         let key = SharedDefaultsKeys.thresholdSelectionsPrefix + activityName
@@ -1011,9 +1041,11 @@ enum SnoozeMeter {
     }
 }
 
-// MARK: - Unlock warnings (UserNotifications)
+// MARK: - Notices (UserNotifications)
 
-/// Posts and withdraws the `UnlockWarning` notices. The monitor extension
+/// Posts and withdraws the `UnlockWarning` notices, and the threshold events'
+/// (`ThresholdNotice`: posted by the monitor extension, withdrawn by it and
+/// by the app that stops or replaces the registration). The monitor extension
 /// posts (a step crossed the warning's threshold); the app withdraws (a
 /// renewal, `relock`, `blockSelection`, `unblockAll`), and so do the
 /// extensions that end a grant (spent, the day's end, a snooze press that
@@ -1028,9 +1060,13 @@ enum UnlockWarningNotifications {
     /// server: an extension's process may be suspended once its callback
     /// returns.
     static func post(_ warning: UnlockWarning, identifier: String) {
+        post(title: warning.title, body: warning.body, identifier: identifier)
+    }
+
+    static func post(title: String, body: String, identifier: String) {
         let content = UNMutableNotificationContent()
-        content.title = warning.title
-        content.body = warning.body
+        content.title = title
+        content.body = body
         content.sound = .default
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         let center = UNUserNotificationCenter.current()

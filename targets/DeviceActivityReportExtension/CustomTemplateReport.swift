@@ -11,6 +11,7 @@ import SwiftUI
 /// never leave the sandbox; JS only ever authored the layout.
 extension DeviceActivityReport.Context {
     static let customTemplate = Self("CustomTemplate")
+    static let appComparison = Self("AppComparison")
 }
 
 // MARK: - Data models
@@ -29,6 +30,15 @@ struct TemplateCategoryData: Identifiable {
     let duration: TimeInterval
 }
 
+/// Each app's use in the two halves of a comparison (`compareDays`).
+struct TemplateComparison {
+    var recent: [String: TimeInterval] = [:]
+    var earlier: [String: TimeInterval] = [:]
+    var apps: [String: (token: ApplicationToken?, name: String)] = [:]
+    /// Whether the device had every day of it; false draws the `pending` tree.
+    var isComplete = false
+}
+
 struct CustomTemplateData {
     let totalDuration: TimeInterval
     let pickups: Int
@@ -40,6 +50,8 @@ struct CustomTemplateData {
     let topApps: [TemplateAppData]
     let categories: [TemplateCategoryData]
     let templateJson: String?
+    /// Only in the comparison scene, where everything above is empty.
+    var comparison: TemplateComparison?
 }
 
 // MARK: - Scene
@@ -121,19 +133,91 @@ struct CustomTemplateReport: DeviceActivityReportScene {
     }
 }
 
+/// The scene of `<DeviceActivityReport compareDays>`: the days before today,
+/// one segment each, summed into the two halves of the comparison.
+struct AppComparisonReport: DeviceActivityReportScene {
+    let context: DeviceActivityReport.Context = .appComparison
+
+    let content: (CustomTemplateData) -> CustomTemplateView
+
+    func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> CustomTemplateData {
+        let template = TemplateStore.readTemplate(key: TemplateStore.comparisonKey)
+        let compareDays = TemplateStore.parse(template).flatMap { ($0["compareDays"] as? NSNumber)?.intValue } ?? 7
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var comparison = TemplateComparison()
+        var daysWithUse: Set<Int> = []
+
+        for await d in data {
+            for await segment in d.activitySegments {
+                let daysAgo = ReportAppChanges.daysAgo(segment.dateInterval.start, today: today, calendar: calendar)
+                if segment.totalActivityDuration > 0 {
+                    daysWithUse.insert(daysAgo)
+                }
+                guard daysAgo >= 1, daysAgo <= 2 * compareDays else { continue }
+                for await category in segment.categories {
+                    for await app in category.applications {
+                        let key = app.application.bundleIdentifier
+                            ?? app.application.localizedDisplayName
+                            ?? "unknown"
+                        let known = comparison.apps[key]
+                        comparison.apps[key] = (
+                            token: app.application.token ?? known?.token,
+                            name: app.application.localizedDisplayName ?? known?.name ?? "Unknown"
+                        )
+                        if daysAgo <= compareDays {
+                            comparison.recent[key, default: 0] += app.totalActivityDuration
+                        } else {
+                            comparison.earlier[key, default: 0] += app.totalActivityDuration
+                        }
+                    }
+                }
+            }
+        }
+
+        comparison.isComplete = ReportAppChanges.isComplete(daysWithUse: daysWithUse, compareDays: compareDays)
+        return CustomTemplateData(
+            totalDuration: 0,
+            pickups: 0,
+            longestActivity: 0,
+            appCount: 0,
+            firstPickup: nil,
+            hourly: [],
+            topApps: [],
+            categories: [],
+            templateJson: template,
+            comparison: comparison
+        )
+    }
+}
+
 /// Reads the serialized template from the App Group (same resolution strategy
 /// as ReportConfiguration).
 enum TemplateStore {
-    static func readTemplate() -> String? {
+    static let reportKey = "expo_st_report_template"
+    static let comparisonKey = "expo_st_comparison_template"
+
+    /// The template of a version this renderer knows, or nil.
+    static func parse(_ json: String?) -> [String: Any]? {
+        guard let json = json,
+              let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)),
+              let template = object as? [String: Any],
+              (template["version"] as? Int) == 1 else {
+            return nil
+        }
+        return template
+    }
+
+    static func readTemplate(key: String = reportKey) -> String? {
         if let appGroup = Bundle.main.object(forInfoDictionaryKey: "AppGroup") as? String,
            let defaults = UserDefaults(suiteName: appGroup) {
-            return defaults.string(forKey: "expo_st_report_template")
+            return defaults.string(forKey: key)
         }
         guard let bundleId = Bundle.main.bundleIdentifier else { return nil }
         let baseBundleId = bundleId
             .replacingOccurrences(of: ".DeviceActivityReportExtension", with: "")
             .replacingOccurrences(of: ".device-activity-report", with: "")
-        return UserDefaults(suiteName: "group.\(baseBundleId)")?.string(forKey: "expo_st_report_template")
+        return UserDefaults(suiteName: "group.\(baseBundleId)")?.string(forKey: key)
     }
 }
 
@@ -143,12 +227,11 @@ struct CustomTemplateView: View {
     let data: CustomTemplateData
 
     var body: some View {
-        if let json = data.templateJson,
-           let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)),
-           let template = object as? [String: Any],
-           (template["version"] as? Int) == 1,
+        if let template = TemplateStore.parse(data.templateJson),
            let root = template["root"] as? [String: Any] {
-            TemplateNodeView(node: root, data: data, item: nil)
+            // A comparison without every day of it: its `pending` tree, if any.
+            let node = data.comparison?.isComplete == false ? template["pending"] as? [String: Any] ?? [:] : root
+            TemplateNodeView(node: node, data: data, item: nil)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             // Fail-open: no/unreadable/newer-version template → explain instead
@@ -168,7 +251,7 @@ struct CustomTemplateView: View {
 
 // MARK: - Recursive node renderer
 
-/// Current item when rendering inside TopApps/Categories (item scope).
+/// Current item when rendering inside TopApps/Categories/AppChanges (item scope).
 struct TemplateItem {
     let token: ApplicationToken?
     let categoryToken: ActivityCategoryToken?
@@ -176,6 +259,8 @@ struct TemplateItem {
     let duration: TimeInterval
     /// 1-based position in the list (bind: "rank").
     let rank: Int
+    /// In AppChanges, how much the app's use changed (bind: "appDelta").
+    var delta: TimeInterval?
 }
 
 struct TemplateNodeView: View {
@@ -237,8 +322,11 @@ struct TemplateNodeView: View {
                     TemplateItem(token: nil, categoryToken: $1.token, name: $1.name, duration: $1.duration, rank: $0 + 1)
                 }
             ))
+        case "AppChanges":
+            AnyView(appChangesView)
         case "AppIcon":
-            AnyView(appIconView)
+            // A row of AppChanges is read as one sentence: the name is in it.
+            AnyView(appIconView.accessibilityHidden(item?.delta != nil))
         case "AppTitle":
             AnyView(
                 Text(item?.name ?? "")
@@ -352,6 +440,53 @@ struct TemplateNodeView: View {
         }
     }
 
+    /// The apps of `direction`, by at least `minChange` seconds, each row one
+    /// stop for VoiceOver.
+    @ViewBuilder private var appChangesView: some View {
+        let items = appChanges
+        if items.isEmpty, let emptyText = props["emptyText"] as? String {
+            Text(emptyText)
+                .font(.system(size: cgFloat("emptySize") ?? 15))
+                .foregroundColor(color("emptyColor") ?? Color(.secondaryLabel))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: cgFloat("spacing") ?? 8) {
+                ForEach(Array(items.prefix((props["limit"] as? NSNumber)?.intValue ?? 5).enumerated()), id: \.offset) { _, entry in
+                    ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+                        TemplateNodeView(node: child, data: data, item: entry)
+                            .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+
+    private var appChanges: [TemplateItem] {
+        guard let comparison = data.comparison else { return [] }
+        let down: Bool
+        switch props["direction"] as? String {
+        case "down": down = true
+        case "up": down = false
+        default: return []
+        }
+        return ReportAppChanges.changes(
+            recent: comparison.recent,
+            earlier: comparison.earlier,
+            down: down,
+            minChange: double("minChange") ?? ReportAppChanges.defaultMinChange
+        ).enumerated().map { index, change in
+            let app = comparison.apps[change.key]
+            return TemplateItem(
+                token: app?.token,
+                categoryToken: nil,
+                name: app?.name ?? "",
+                duration: change.recent,
+                rank: index + 1,
+                delta: change.delta
+            )
+        }
+    }
+
     private var progressBarView: some View {
         let goal = double("goal") ?? 1
         let ratio = goal > 0 ? min(boundValue / goal, 1) : 0
@@ -407,6 +542,7 @@ struct TemplateNodeView: View {
         case "longestActivity": return data.longestActivity
         case "appCount": return Double(data.appCount)
         case "appDuration": return item?.duration ?? 0
+        case "appDelta": return item?.delta ?? 0
         default: return data.totalDuration
         }
     }
@@ -436,10 +572,15 @@ struct TemplateNodeView: View {
                     }
                 case "peakHour": value = ReportPeakHour.text(of: data.hourly)
                 case "appDuration": value = formatDuration(item?.duration ?? 0)
+                case "appDelta": value = formatDuration(item?.delta ?? 0)
                 case "appName": value = item?.name ?? ""
                 case "rank": value = "\(item?.rank ?? 0)"
                 default: value = ""
                 }
+            }
+            // The value inside a sentence, where its language puts it.
+            if let pattern = props["pattern"] as? String {
+                value = pattern.replacingOccurrences(of: "{value}", with: value)
             }
         } else {
             value = props["text"] as? String ?? ""

@@ -17,6 +17,8 @@ class ReportViewModel: ObservableObject {
     @Published var templateHash: String = ""
     /// The stored selection the report is of; nil is everything.
     @Published var selectionId: String?
+    /// The days of each half of a comparison; nil is a report of one period.
+    @Published var compareDays: Int?
 }
 
 // MARK: - SwiftUI Container
@@ -27,15 +29,10 @@ struct ReportContainerView: View {
 
     var body: some View {
         // Template-only: every report renders the CustomTemplate scene against
-        // the template shipped through the App Group.
-        let context = DeviceActivityReport.Context(rawValue: "CustomTemplate")
-        let filter = Self.createFilter(
-            segment: model.filterSegment,
-            date: model.filterDate,
-            selectionId: model.selectionId
-        )
-
-        if let filter {
+        // the template shipped through the App Group; a comparison has a scene
+        // and a template of its own.
+        let context = DeviceActivityReport.Context(rawValue: model.compareDays == nil ? "CustomTemplate" : "AppComparison")
+        if let filter = filter {
             DeviceActivityReport(context, filter: filter)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Display-only: gestures over the report are captured by the
@@ -45,11 +42,31 @@ struct ReportContainerView: View {
                 .allowsHitTesting(false)
                 .disabled(true)
                 // Recreate (→ re-invoke the extension) when the template or the selection changes.
-                .id("\(model.templateHash)|\(model.selectionId ?? "")")
+                .id("\(model.templateHash)|\(model.selectionId ?? "")|\(model.compareDays ?? 0)")
         } else {
             // A selection with nothing in it has no activity to report.
             Color.clear
         }
+    }
+
+    private var filter: DeviceActivityFilter? {
+        if let compareDays = model.compareDays {
+            return Self.createComparisonFilter(compareDays: compareDays)
+        }
+        return Self.createFilter(segment: model.filterSegment, date: model.filterDate, selectionId: model.selectionId)
+    }
+
+    /// The full days of a comparison, day by day, and the one before them: use
+    /// on that day proves the data reaches back far enough
+    /// (`ReportAppChanges.isComplete` in the extension).
+    static func createComparisonFilter(compareDays: Int) -> DeviceActivityFilter? {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        guard compareDays > 0,
+              let start = calendar.date(byAdding: .day, value: -(2 * compareDays + 1), to: today) else {
+            return nil
+        }
+        return DeviceActivityFilter(segment: .daily(during: DateInterval(start: start, end: today)))
     }
 
     /// Nil when `selectionId` names a selection that is missing or empty.
@@ -275,6 +292,11 @@ class ExpoScreenTimeReportView: ExpoView {
 
     func setSelectionId(_ selectionId: String?) {
         viewModel.selectionId = selectionId
+        scheduleNeuterSweeps()
+    }
+
+    func setCompareDays(_ compareDays: Int?) {
+        viewModel.compareDays = compareDays
         scheduleNeuterSweeps()
     }
 

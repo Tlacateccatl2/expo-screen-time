@@ -31,12 +31,17 @@ internal data class ReportTemplateNode(
  *   object empties the whole list (`as? [[String: Any]]` is all or nothing).
  * Nesting is capped at [MAX_DEPTH], twice what the serializer allows.
  */
-internal data class ReportTemplate(val root: ReportTemplateNode) {
+internal data class ReportTemplate(
+  val root: ReportTemplateNode,
+  /** A comparison's: what to draw while a day of it is missing; null draws nothing. */
+  val pending: ReportTemplateNode? = null,
+) {
   companion object {
     const val VERSION = 1
     const val MAX_DEPTH = 64
     private const val KEY_VERSION = "version"
     private const val KEY_ROOT = "root"
+    private const val KEY_PENDING = "pending"
     private const val KEY_TYPE = "type"
     private const val KEY_PROPS = "props"
     private const val KEY_CHILDREN = "children"
@@ -55,7 +60,7 @@ internal data class ReportTemplate(val root: ReportTemplateNode) {
       // `(template["version"] as? Int) == 1`: a JSON 1 or 1.0 both read as 1; 1.5 or "1" do not.
       if ((json.opt(KEY_VERSION) as? Number)?.toDouble() != VERSION.toDouble()) return null
       val root = json.optJSONObject(KEY_ROOT) ?: return null
-      return ReportTemplate(node(root, 0))
+      return ReportTemplate(node(root, 0), json.optJSONObject(KEY_PENDING)?.let { node(it, 0) })
     }
 
     fun node(json: JSONObject, depth: Int): ReportTemplateNode {

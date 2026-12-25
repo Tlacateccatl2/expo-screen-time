@@ -16,7 +16,6 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.Executors
 
 /**
  * `<DeviceActivityReport>` on Android: the twin of
@@ -36,6 +35,11 @@ import java.util.concurrent.Executors
  * display-only (no child takes a touch, the surrounding scroll view gets
  * them). Without a template, the iOS placeholder: a dashed square and "No
  * custom template set".
+ *
+ * With [compareDays] it is a comparison: the template comes from the other slot
+ * ([ReportTemplateChannel.comparison]) and the numbers from the days the
+ * library stored ([UsageHistoryStore]), never from here: the view only reads,
+ * so one left mounted brings nothing back after `clearUsageHistory`.
  */
 class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout = true
@@ -45,6 +49,8 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
   var templateHash: String? = null
   /** The stored selection whose apps the report is of; null is every app. */
   var selectionId: String? = null
+  /** The days of each half of a comparison; null for a report of one period. */
+  var compareDays: Int? = null
 
   private var palette = ReportPalette.of(context)
   private val main = Handler(Looper.getMainLooper())
@@ -64,12 +70,14 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    ReportTemplateChannel.addListener(onTemplateChanged)
+    ReportTemplateChannel.report.addListener(onTemplateChanged)
+    ReportTemplateChannel.comparison.addListener(onTemplateChanged)
     render()
   }
 
   override fun onDetachedFromWindow() {
-    ReportTemplateChannel.removeListener(onTemplateChanged)
+    ReportTemplateChannel.report.removeListener(onTemplateChanged)
+    ReportTemplateChannel.comparison.removeListener(onTemplateChanged)
     generation++
     super.onDetachedFromWindow()
   }
@@ -84,25 +92,26 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
   }
 
   /** What the render thread produced: a resolved tree with the icons it needs, or nothing (no template). */
-  private class Rendered(val root: ReportNode?, val icons: Map<String, Drawable?>, val data: ReportData?)
+  private class Rendered(val root: ReportNode?, val icons: Map<String, Drawable?>)
 
   fun render() {
     if (!isAttachedToWindow) return
     val ticket = ++generation
     // A view detached during a light/dark switch never saw onConfigurationChanged: read the mode again.
     palette = ReportPalette.of(context)
-    val json = ReportTemplateChannel.json
+    val comparing = compareDays
+    val json = (if (comparing != null) ReportTemplateChannel.comparison else ReportTemplateChannel.report).json
     val segment = filterSegment ?: ReportWindow.DAILY
     val dateMs = filterDate?.toLong() ?: System.currentTimeMillis()
     val selection = selectionId
-    io.execute {
+    ReportUsageSource.thread.execute {
       // Superseded before it started (a prop batch and a template write land together): skip the aggregation.
       if (ticket != generation) return@execute
       val rendered = try {
-        compute(json, segment, dateMs, selection)
+        if (comparing != null) compare(json, comparing) else compute(json, segment, dateMs, selection)
       } catch (e: Exception) {
         Log.w(TAG, "usage report not rendered", e)
-        Rendered(null, emptyMap(), null)
+        Rendered(null, emptyMap())
       }
       main.post {
         if (ticket != generation) return@post
@@ -112,19 +121,35 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
   }
 
   private fun compute(json: String?, segment: String, dateMs: Long, selectionId: String?): Rendered {
-    val template = ReportTemplate.parse(json) ?: return Rendered(null, emptyMap(), null)
+    val template = ReportTemplate.parse(json) ?: return Rendered(null, emptyMap())
     val now = System.currentTimeMillis()
     val zone = TimeZone.getDefault()
     val locale = Locale.getDefault(Locale.Category.FORMAT)
     val window = ReportWindow.of(segment, dateMs, zone, locale, now)
     val data = source.load(window, now, selectionId)
     if (LogNames.shown(context)) Log.d(TAG, describe(window, data))
-    val root = ReportResolver(data, ReportIcuText(context, locale, zone), source.labels).resolve(template)
+    return withIcons(ReportResolver(data, ReportIcuText(context, locale, zone), source.labels).resolve(template))
+  }
+
+  private fun compare(json: String?, days: Int): Rendered {
+    val template = ReportTemplate.parse(json) ?: return Rendered(null, emptyMap())
+    val zone = TimeZone.getDefault()
+    val locale = Locale.getDefault(Locale.Category.FORMAT)
+    val changes = UsageHistoryStore(context).comparison(days)
+    // No single period to total: the serializer lets nothing else bind here.
+    val data = ReportData.empty(ReportWindow(0, 0, emptyList()), 0)
+    val resolver = ReportResolver(data, ReportIcuText(context, locale, zone), source.labels, changes)
+    val nothing = ReportNode.Stack(ReportNode.StackKind.VSTACK, emptyMap(), emptyList())
+    if (changes == null) return Rendered(template.pending?.let { resolver.resolve(it, null) } ?: nothing, emptyMap())
+    return withIcons(resolver.resolve(template))
+  }
+
+  private fun withIcons(root: ReportNode?): Rendered {
     // The icons the resolved tree shows (the lists' rows, `limit` applied), decoded here, off the main thread.
     val icons = LinkedHashMap<String, Drawable?>()
     if (root != null) collectIconPackages(root, icons)
     for (packageName in icons.keys) icons[packageName] = source.icon(packageName)
-    return Rendered(root, icons, data)
+    return Rendered(root, icons)
   }
 
   private fun collectIconPackages(node: ReportNode, into: MutableMap<String, Drawable?>) {
@@ -185,8 +210,5 @@ class ExpoScreenTimeReportView(context: Context, appContext: AppContext) : ExpoV
 
   private companion object {
     const val TAG = "ExpoScreenTime"
-
-    /** One thread for every report's aggregation and PackageManager reads. */
-    val io = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "expo-screen-time-reports") }
   }
 }

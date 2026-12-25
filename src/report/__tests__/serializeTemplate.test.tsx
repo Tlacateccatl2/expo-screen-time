@@ -1,7 +1,7 @@
 import * as React from "react";
 
 import { Report } from "../ReportComponents";
-import { serializeTemplate } from "../serializeTemplate";
+import { serializeComparison, serializeTemplate } from "../serializeTemplate";
 
 describe("serializeTemplate", () => {
   it("serializes a representative report template tree", () => {
@@ -171,13 +171,13 @@ describe("serializeTemplate", () => {
 
   it("throws an error listing the supported vocabulary for an unknown component", () => {
     expect(() => serializeTemplate(React.createElement("div", null))).toThrow(
-      /Only Report\.\* components \(VStack, HStack, ZStack, Grid, Spacer, Divider, Text, Symbol, Chart, ProgressBar, Gauge, TopApps, Categories, AppIcon, AppTitle\)/,
+      /Only Report\.\* components \(VStack, HStack, ZStack, Grid, Spacer, Divider, Text, Symbol, Chart, ProgressBar, Gauge, TopApps, Categories, AppChanges, AppIcon, AppTitle\)/,
     );
   });
 
   it("rejects Report.AppIcon at root scope but allows it inside Report.Categories", () => {
     expect(() => serializeTemplate(<Report.AppIcon size={24} />)).toThrow(
-      /only valid inside <Report\.TopApps> or <Report\.Categories>/,
+      /only valid inside <Report\.TopApps>, <Report\.Categories> or <Report\.AppChanges>/,
     );
 
     expect(
@@ -388,5 +388,79 @@ describe("serializeTemplate — review regressions", () => {
         }),
       ).root.props,
     ).toEqual({ text: "Hi", steps: [1, 2, 3] });
+  });
+});
+
+describe("serializeComparison", () => {
+  const list = (
+    <Report.AppChanges direction="down" limit={3} minChange={600} emptyText="Nothing">
+      <Report.HStack>
+        <Report.AppTitle />
+        <Report.Text bind="appDelta" pattern="{value} less" />
+      </Report.HStack>
+    </Report.AppChanges>
+  );
+
+  it("carries the days, the lists and what to draw meanwhile", () => {
+    expect(serializeComparison(list, 7, <Report.Text text="Not yet" />)).toEqual({
+      version: 1,
+      compareDays: 7,
+      root: {
+        type: "AppChanges",
+        props: { direction: "down", limit: 3, minChange: 600, emptyText: "Nothing" },
+        children: [
+          {
+            type: "HStack",
+            props: {},
+            children: [
+              { type: "AppTitle", props: {} },
+              { type: "Text", props: { bind: "appDelta", pattern: "{value} less" } },
+            ],
+          },
+        ],
+      },
+      pending: { type: "Text", props: { text: "Not yet" } },
+    });
+    expect(serializeComparison(list, 3)).not.toHaveProperty("pending");
+  });
+
+  it.each([0, 8, 1.5, NaN])("refuses compareDays=%p", (days) => {
+    expect(() => serializeComparison(list, days)).toThrow(/whole number from 1 to 7/);
+  });
+
+  it("keeps AppChanges and appDelta to comparisons", () => {
+    expect(() => serializeTemplate(list)).toThrow(/compares two periods/);
+    expect(() =>
+      serializeTemplate(
+        <Report.TopApps>
+          <Report.Text bind="appDelta" />
+        </Report.TopApps>,
+      ),
+    ).toThrow(/only valid inside <Report\.AppChanges>/);
+    expect(() => serializeComparison(<Report.Text bind="appDelta" />, 7)).toThrow(
+      /only valid inside/,
+    );
+  });
+
+  it("refuses what reads a single period, in the pending tree too", () => {
+    expect(() => serializeComparison(<Report.TopApps />, 7)).toThrow(/reads one period/);
+    expect(() => serializeComparison(<Report.Text bind="totalDuration" />, 7)).toThrow(
+      /binds one period's total/,
+    );
+    expect(() => serializeComparison(<Report.ProgressBar goal={60} />, 7)).toThrow(
+      /binds one period's total/,
+    );
+    expect(() =>
+      serializeComparison(list, 7, <Report.Text bind="totalDuration" />),
+    ).toThrow(/binds one period's total/);
+  });
+
+  it("wants a bind and a {value} for a pattern", () => {
+    expect(() => serializeTemplate(<Report.Text text="x" pattern="{value} less" />)).toThrow(
+      /needs a `bind` and a "\{value\}"/,
+    );
+    expect(() =>
+      serializeTemplate(<Report.Text bind="totalDuration" pattern="less" />),
+    ).toThrow(/needs a `bind` and a "\{value\}"/);
   });
 });

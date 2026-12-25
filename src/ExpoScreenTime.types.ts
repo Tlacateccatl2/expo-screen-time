@@ -180,6 +180,18 @@ export type ScreenTimeCapabilities = {
   /** `<DeviceActivityReport>` renders data: the report extension is in this build. */
   usageReports: boolean;
   /**
+   * `<DeviceActivityReport compareDays>` renders. The same test as
+   * `usageReports`; `undefined` in a build older than the feature.
+   */
+  usageComparison: boolean;
+  /**
+   * `recordUsageHistory` and co. work (otherwise they reject `UNSUPPORTED`),
+   * and a comparison needs them. Android only: iOS keeps the days itself.
+   */
+  usageHistory: boolean;
+  /** A threshold event's `notice` is posted, on both platforms. `undefined` in a build older than the feature. */
+  thresholdNotice: boolean;
+  /**
    * How a shield's `{ type: "openApp" }` action reaches the host app: at
    * once, or through a notification the user taps (iOS, which needs the
    * `notifications` permission step, requested with the `shieldOpenApp`
@@ -201,6 +213,14 @@ export type ScreenTimeCapabilities = {
     /** Longest schedule interval (`INTERVAL_TOO_LONG` above it). */
     maxIntervalSeconds: number;
   };
+};
+
+/** How much of a comparison is stored (`getUsageHistoryStatus`). */
+export type UsageHistoryStatus = {
+  /** Days stored, of the `needed` days before today. */
+  days: number;
+  /** Twice the days compared. */
+  needed: number;
 };
 
 /** A period during which blocks were intended but not enforced. */
@@ -431,6 +451,43 @@ export type DeviceActivityEventThreshold = {
    * away with the interval and leaves the rest in force.
    */
   blockOnThreshold?: boolean;
+  /**
+   * Post one local notification, in your words, when the threshold is reached:
+   * the library does it, with the app closed. To tell people a limit is near,
+   * add an event with the limit's `selectionId` and a lower `threshold`, next
+   * to the `blockOnThreshold` one.
+   *
+   * - Once per event and interval, even when the activity is registered again
+   *   or the phone restarts.
+   * - Never once a `blockOnThreshold` event of the same activity and selection
+   *   has been reached, and withdrawn when one is, when the interval ends, and
+   *   when the event is changed, removed or stopped.
+   * - A threshold can be reached late (an app opened after a restart, a limit
+   *   lowered during the day): word it as "less than 5 minutes left", not "5
+   *   minutes left".
+   * - Notification permission is the app's to ask for. Without it nothing is
+   *   shown and nothing fails.
+   *
+   * Check `getCapabilities().thresholdNotice`: an older build ignores it. A
+   * malformed one rejects `INVALID_CONFIG`.
+   */
+  notice?: ThresholdNotice;
+};
+
+/** A threshold event's `notice`. */
+export type ThresholdNotice = {
+  /** The notification title, posted unchanged. */
+  title: string;
+  /** The notification body, posted unchanged. */
+  body: string;
+  /**
+   * The notification channel to post on. Default (or when no channel of that
+   * id exists): the library's own `expo_st_threshold_notice` channel, created
+   * on first use, high importance, named by the overridable string resource
+   * `expo_st_threshold_notice_channel`.
+   * @platform android
+   */
+  androidChannelId?: string;
 };
 
 /**

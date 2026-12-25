@@ -62,6 +62,11 @@ internal val NATIVE_FUNCTIONS: List<NativeFunction> = listOf(
   sync("getAppGroup", 0),
   sync("setReportTemplate", 1),
   sync("clearReportTemplate", 0),
+  sync("setComparisonTemplate", 1),
+  sync("clearComparisonTemplate", 0),
+  async("recordUsageHistory", 0),
+  async("getUsageHistoryStatus", 1),
+  async("clearUsageHistory", 0),
 
   // Debug
   async("debugShieldConfig", 0),
@@ -164,6 +169,11 @@ internal val IMPLEMENTED: Set<String> = setOf(
   // Usage reports
   "setReportTemplate",
   "clearReportTemplate",
+  "setComparisonTemplate",
+  "clearComparisonTemplate",
+  "recordUsageHistory",
+  "getUsageHistoryStatus",
+  "clearUsageHistory",
   // App control
   "denyAppRemoval",
   "allowAppRemoval",

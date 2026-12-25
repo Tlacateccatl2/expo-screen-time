@@ -149,6 +149,15 @@ type DeviceActivityEventThreshold = {
   includesPastActivity?: boolean;
   /** Shield selectionId from the threshold until the interval ends */
   blockOnThreshold?: boolean;
+  /** Post one local notification when the threshold is reached */
+  notice?: ThresholdNotice;
+};
+
+type ThresholdNotice = {
+  title: string;
+  body: string;
+  /** Android: the notification channel (default: the library's own) */
+  androidChannelId?: string;
 };
 ```
 

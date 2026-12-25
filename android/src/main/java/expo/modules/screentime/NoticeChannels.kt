@@ -6,7 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 
-/** The channel a notice posted in the caller's words goes on ([UnlockWarningNotifier], [EnforcementGapAlertNotifier]). */
+/** The channel a notice posted in the caller's words goes on ([UnlockWarningNotifier], [ThresholdNoticeNotifier], [EnforcementGapAlertNotifier]). */
 internal object NoticeChannels {
   /**
    * The caller's channel when the app created it, else the library's own

@@ -328,4 +328,60 @@ class ReportTemplateTest {
     assertEquals("Beta", (row.children[1] as ReportNode.AppTitle).text)
     assertEquals("25 min", (row.children[3] as ReportNode.Text).text)
   }
+
+  // MARK: Comparisons
+
+  /** Alpha 30 min less, Beta 20 more, an uninstalled app 2 h less, com.c 5 min more (under the default ten). */
+  private val changes = UsageComparison(
+    recentMs = mapOf("com.a" to 60 * 60_000L, "com.b" to 50 * 60_000L, "com.c" to 5 * 60_000L),
+    earlierMs = mapOf("com.a" to 90 * 60_000L, "com.b" to 30 * 60_000L, "com.gone" to 120 * 60_000L),
+    labels = mapOf("com.gone" to "Gone", "com.a" to "Old name"),
+  )
+  private val comparing = ReportResolver(ReportData.empty(ReportWindow(0, 0, emptyList()), 0), ReportEnglishText(PARIS), labels, changes)
+  private fun changeRow(pattern: String) =
+    """[{"type":"HStack","children":[{"type":"AppIcon"},{"type":"AppTitle"},{"type":"Text","props":{"bind":"appDelta","pattern":"$pattern"}}]}]"""
+
+  private fun rows(node: ReportNode?): List<Pair<String, String>> = (node as ReportNode.ItemList).rows.map { row ->
+    val children = (row.children[0] as ReportNode.Stack).children
+    (children[1] as ReportNode.AppTitle).text to (children[2] as ReportNode.Text).text
+  }
+
+  @Test
+  fun `AppChanges lists each direction, the biggest change first, with the change in a sentence`() {
+    val down = comparing.resolve(template(node("AppChanges", """{"direction":"down"}""", changeRow("{value} less"))))
+    assertEquals("an uninstalled app keeps the name it had; an installed one has today's", listOf("Gone" to "2h 0m less", "Alpha" to "30m less"), rows(down))
+    assertEquals(ReportNode.ListKind.APP_CHANGES, (down as ReportNode.ItemList).kind)
+    val up = comparing.resolve(template(node("AppChanges", """{"direction":"up"}""", changeRow("{value} más"))))
+    assertEquals(listOf("Beta" to "20m más"), rows(up))
+    val fine = comparing.resolve(template(node("AppChanges", """{"direction":"up","minChange":60}""", changeRow("+{value}"))))
+    assertEquals(listOf("Beta" to "+20m", "com.c" to "+5m"), rows(fine))
+    val limited = comparing.resolve(template(node("AppChanges", """{"direction":"down","limit":1}""", changeRow("{value}"))))
+    assertEquals(listOf("Gone" to "2h 0m"), rows(limited))
+    val recent = comparing.changeItems(mapOf("direction" to "down")).map { it.durationMs }
+    assertEquals("appDuration is the recent use", listOf(0L, 60 * 60_000L), recent)
+  }
+
+  @Test
+  fun `AppChanges without a change, a direction or a comparison is empty and says so`() {
+    val none = node("AppChanges", """{"direction":"up","minChange":7200,"emptyText":"Nothing"}""", changeRow("{value}"))
+    val empty = comparing.resolve(template(none)) as ReportNode.ItemList
+    assertTrue(empty.rows.isEmpty())
+    assertEquals("Nothing", empty.emptyText)
+    assertTrue((comparing.resolve(template(node("AppChanges", """{"direction":"sideways"}""", changeRow("{value}")))) as ReportNode.ItemList).rows.isEmpty())
+    assertTrue("a report of one period", (resolve(node("AppChanges", """{"direction":"down"}""", changeRow("{value}"))) as ReportNode.ItemList).rows.isEmpty())
+  }
+
+  @Test
+  fun `pattern wraps any bound value and leaves static text alone`() {
+    assertEquals("1h 24m today", text("""{"bind":"totalDuration","pattern":"{value} today"}"""))
+    assertEquals("FALTAN 1H 24M", text("""{"bind":"totalDuration","pattern":"faltan {value}","uppercase":true}"""))
+    assertEquals("hi", text("""{"text":"hi","pattern":"{value}!"}"""))
+  }
+
+  @Test
+  fun `a comparison's template carries what to draw meanwhile`() {
+    val pending = ReportTemplate.parse("""{"version":1,"compareDays":7,"root":{"type":"VStack"},"pending":{"type":"Text","props":{"text":"Not yet"}}}""")!!.pending
+    assertEquals("Not yet", pending!!.props["text"])
+    assertNull(ReportTemplate.parse("""{"version":1,"root":{"type":"VStack"}}""")!!.pending)
+  }
 }
